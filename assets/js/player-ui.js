@@ -106,6 +106,23 @@ export const playerUI = {
       () => this.state.isPlaying && this.save(true),
     );
 
+    window.addEventListener(
+      "pagehide",
+      () => this.state.isPlaying && this.save(true),
+    );
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") {
+        if (this.state.isPlaying) {
+          this.save(true);
+          this.cacheCurrentAndNext();
+          this.maybeRefreshUrlsProactively();
+        }
+      } else if (document.visibilityState === "visible") {
+        this.syncUIOnResume();
+      }
+    });
+
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.addEventListener("message", (e) => {
         if (e.data.type === "FILE_CACHED") {
@@ -229,9 +246,14 @@ export const playerUI = {
     let target;
 
     if (minutes === "end-of-chapter") {
-      target = this.state.chapter.duration_ms / 1000 - this.engine.currentTime;
+      this.state.sleepAtEndOfChapter = true;
+      const duration =
+        Number.isFinite(this.engine.duration) && this.engine.duration > 0
+          ? this.engine.duration
+          : this.state.chapter.duration_ms / 1000;
+      target = duration - this.engine.currentTime;
     } else {
-      target = parseInt(minutes) * 60;
+      target = parseInt(minutes, 10) * 60;
     }
 
     this.state.sleepTarget = Math.max(0, target);
@@ -243,10 +265,21 @@ export const playerUI = {
 
   updateSleepDisplay() {
     if (!this.el["sleep-timer-text"]) return;
-    const remaining = Math.max(
-      0,
-      this.state.sleepTarget - this.state.sleepAccumulated,
-    );
+    let remaining;
+    if (this.state.sleepAtEndOfChapter) {
+      const duration =
+        Number.isFinite(this.engine.duration) && this.engine.duration > 0
+          ? this.engine.duration
+          : this.state.chapter
+            ? this.state.chapter.duration_ms / 1000
+            : 0;
+      remaining = Math.max(0, duration - this.engine.currentTime);
+    } else {
+      remaining = Math.max(
+        0,
+        this.state.sleepTarget - this.state.sleepAccumulated,
+      );
+    }
     const s = Math.ceil(remaining);
     const h = Math.floor(s / 3600);
     const m = Math.floor((s % 3600) / 60);
@@ -257,6 +290,7 @@ export const playerUI = {
   clearSleep() {
     this.state.sleepTarget = 0;
     this.state.sleepAccumulated = 0;
+    this.state.sleepAtEndOfChapter = false;
     if (this.el["sleep-timer-text"]) {
       this.el["sleep-timer-text"].textContent = "Sleep Timer";
     }
@@ -295,20 +329,60 @@ export const playerUI = {
 
   updateSeekBar(currentTime, duration) {
     if (this.el["seek-bar"]) {
-      this.el["seek-bar"].value = ((currentTime / duration) * 100).toString();
+      const pct =
+        Number.isFinite(duration) && duration > 0
+          ? Math.min(100, Math.max(0, (currentTime / duration) * 100))
+          : 0;
+      this.el["seek-bar"].value = pct.toString();
     }
     if (this.el["current-time"]) {
       this.el["current-time"].textContent = this.formatSeconds(currentTime);
     }
+    if (this.el["total-time"] && Number.isFinite(duration) && duration > 0) {
+      this.el["total-time"].textContent = this.formatSeconds(duration);
+    }
   },
 
   onMetadataLoaded() {
-    if (this.el["total-time"]) {
-      this.el["total-time"].textContent = this.formatSeconds(
-        this.engine.duration,
-      );
+    const duration = this.engine.duration;
+    if (Number.isFinite(duration) && duration > 0) {
+      if (this.el["total-time"]) {
+        this.el["total-time"].textContent = this.formatSeconds(duration);
+      }
+      if (!this.state.isDragging) {
+        this.updateSeekBar(this.engine.currentTime, duration);
+      }
     }
+    this.updateMediaPosition();
     this.checkCache();
+  },
+
+  syncUIOnResume() {
+    if (!this.state.chapter) return;
+
+    const actuallyPlaying = !this.engine.paused && !this.engine.active.ended;
+    if (!this.engine.isTransitioning) {
+      this.state.isPlaying = actuallyPlaying;
+    }
+
+    this.updatePlayState(this.state.isPlaying);
+    this.updateActiveChapterUI();
+
+    const duration =
+      Number.isFinite(this.engine.duration) && this.engine.duration > 0
+        ? this.engine.duration
+        : this.state.chapter.duration_ms / 1000;
+    if (!this.state.isDragging) {
+      this.updateSeekBar(this.engine.currentTime, duration);
+    }
+
+    this.updateMediaMetadata();
+    this.updateMediaPosition(this.engine.currentTime, duration);
+    this.maybeRefreshUrlsProactively();
+
+    if (this.state.isPlaying) {
+      this.ensureSyncScheduled();
+    }
   },
 
   formatSeconds(s) {

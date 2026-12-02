@@ -1,3 +1,5 @@
+import { isPresignedUrlExpiringSoon } from "./cache-utils.js";
+
 export const progressSync = {
   getLocalStorageProgress() {
     try {
@@ -21,7 +23,9 @@ export const progressSync = {
       ts: ts || new Date().toISOString(),
     };
 
-    localStorage.setItem(this.progressKey, JSON.stringify(progress));
+    try {
+      localStorage.setItem(this.progressKey, JSON.stringify(progress));
+    } catch (e) {}
 
     return progress;
   },
@@ -37,7 +41,7 @@ export const progressSync = {
   },
 
   getCurrentPositionMs() {
-    return Math.floor(this.engine.currentTime * 1000);
+    return Math.floor((this.engine.currentTime || 0) * 1000);
   },
 
   async save(force = false) {
@@ -64,31 +68,54 @@ export const progressSync = {
     );
   },
 
+  ensureSyncScheduled() {
+    if (this._syncTimer || !this.state.isPlaying) return;
+
+    this._syncTimer = setTimeout(() => {
+      this._syncTimer = null;
+      if (this.state.isPlaying) {
+        this.sync();
+      }
+    }, this.constructor.SYNC_RETRY_MS);
+  },
+
+  clearSyncTimer() {
+    if (this._syncTimer) {
+      clearTimeout(this._syncTimer);
+      this._syncTimer = null;
+    }
+  },
+
   async sync() {
+    this.clearSyncTimer();
+
     try {
       const res = await this.fetchWithAuth(
         `/api/books/${this.book.id}/progress`,
         { headers: { "X-CSRF-Token": this.csrf } },
       );
 
-      if (!res) return;
+      if (res && res.ok) {
+        const remote = await res.json();
+        const local = this.getLocalStorageProgress();
+        const seekLock =
+          Date.now() - this.state.lastManualSeek <
+          this.constructor.SEEK_LOCK_MS;
 
-      const remote = await res.json();
-      const local = this.getLocalStorageProgress();
-      const seekLock =
-        Date.now() - this.state.lastManualSeek < this.constructor.SEEK_LOCK_MS;
-
-      if (this.shouldSyncLocalToServer(local, remote)) {
-        await this.saveLocalToServer(local);
-      } else if (this.shouldSyncServerToLocal(local, remote, seekLock)) {
-        this.syncPositionFromServer(remote);
+        if (this.shouldSyncLocalToServer(local, remote)) {
+          await this.saveLocalToServer(local);
+        } else if (
+          !this.engine.isTransitioning &&
+          this.shouldSyncServerToLocal(local, remote, seekLock)
+        ) {
+          this.syncPositionFromServer(remote);
+        }
       }
     } catch (e) {}
 
-    setTimeout(
-      () => this.state.isPlaying && this.sync(),
-      this.constructor.SYNC_RETRY_MS,
-    );
+    if (this.state.isPlaying) {
+      this.ensureSyncScheduled();
+    }
   },
 
   shouldSyncLocalToServer(local, remote) {
@@ -109,11 +136,110 @@ export const progressSync = {
 
   syncPositionFromServer(remote) {
     if (
+      !this.state.chapter ||
       remote.chapter_id !== this.state.chapter.id ||
       Math.abs(remote.offset_ms - this.getCurrentPositionMs()) > 5000
     ) {
       this.goTo(remote.chapter_id, remote.offset_ms);
     }
+  },
+
+  hasExpiringUpcomingUrls() {
+    const bufferMs = this.constructor.URL_REFRESH_BUFFER_MS;
+    if (
+      this.book.cover_url &&
+      isPresignedUrlExpiringSoon(this.book.cover_url, bufferMs)
+    ) {
+      return true;
+    }
+
+    const currentIndex = this.state.chapter
+      ? this.findChapterIndex(this.state.chapter.id)
+      : 0;
+    const start = Math.max(0, currentIndex);
+    const end = Math.min(
+      this.book.chapters.length,
+      start + this.constructor.CACHE_LOOKAHEAD + 1,
+    );
+
+    for (let i = start; i < end; i++) {
+      if (
+        isPresignedUrlExpiringSoon(this.book.chapters[i].audio_url, bufferMs)
+      ) {
+        return true;
+      }
+    }
+
+    return false;
+  },
+
+  maybeRefreshUrlsProactively() {
+    const now = Date.now();
+    if (
+      this._urlRefreshPromise ||
+      now - (this._lastUrlRefreshAttempt || 0) <
+        this.constructor.URL_REFRESH_COOLDOWN_MS
+    ) {
+      return Promise.resolve(false);
+    }
+
+    if (!this.hasExpiringUpcomingUrls()) {
+      return Promise.resolve(false);
+    }
+
+    return this.refreshBookUrls();
+  },
+
+  refreshBookUrls() {
+    if (this._urlRefreshPromise) {
+      return this._urlRefreshPromise;
+    }
+
+    this._lastUrlRefreshAttempt = Date.now();
+    this._urlRefreshPromise = (async () => {
+      try {
+        const res = await this.fetchWithAuth(`/api/books/${this.book.id}`, {
+          headers: { "X-CSRF-Token": this.csrf },
+        });
+        if (!res || !res.ok) return false;
+
+        const data = await res.json();
+        if (!Array.isArray(data?.chapters)) return false;
+
+        const urlByChapterId = new Map(
+          data.chapters.map((chapter) => [chapter.id, chapter.audio_url]),
+        );
+
+        for (const chapter of this.book.chapters) {
+          const freshUrl = urlByChapterId.get(chapter.id);
+          if (freshUrl) {
+            chapter.audio_url = freshUrl;
+          }
+        }
+
+        if (data.cover_url) {
+          this.book.cover_url = data.cover_url;
+        }
+
+        if (this.el["chapter-list"]) {
+          this.el["chapter-list"].querySelectorAll("a").forEach((link) => {
+            const chapterId = Number.parseInt(link.dataset.chapterId, 10);
+            const freshUrl = urlByChapterId.get(chapterId);
+            if (freshUrl) {
+              link.dataset.audioUrl = freshUrl;
+            }
+          });
+        }
+
+        return true;
+      } catch (e) {
+        return false;
+      } finally {
+        this._urlRefreshPromise = null;
+      }
+    })();
+
+    return this._urlRefreshPromise;
   },
 
   async api(path, body = {}, alive = false) {
@@ -133,9 +259,13 @@ export const progressSync = {
       const res = await fetch(url, options);
 
       if (res.status === 401 || res.status === 403) {
-        window.location.href = `/auth/oidc?${new URLSearchParams({
-          user_return_to: window.location.pathname + window.location.search,
-        })}`;
+        // Never navigate away while backgrounded — doing so kills active cached playback.
+        if (
+          typeof document === "undefined" ||
+          document.visibilityState === "visible"
+        ) {
+          window.location.href = "/auth/authorize";
+        }
         return null;
       }
 

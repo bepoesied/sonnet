@@ -1,20 +1,14 @@
 export const mediaSessionControls = {
-  updateMediaMetadata() {
-    if (!("mediaSession" in navigator)) return;
+  registerMediaSessionHandlers() {
+    if (!("mediaSession" in navigator) || this._mediaSessionHandlersBound) {
+      return;
+    }
 
-    navigator.mediaSession.metadata = new MediaMetadata({
-      title: this.book.title,
-      artist: this.book.author,
-      album: this.state.chapter?.title,
-      artwork: this.book.cover_url
-        ? [{ src: this.book.cover_url, sizes: "512x512", type: "image/jpeg" }]
-        : [],
-    });
-
+    this._mediaSessionHandlersBound = true;
     this.setMediaSessionAction("play", () => this.play());
     this.setMediaSessionAction("pause", () => this.pause());
     this.setMediaSessionAction("seekto", (details) => {
-      if (details.seekTime) this.seekTo(details.seekTime);
+      if (details.seekTime != null) this.seekTo(details.seekTime);
     });
     this.setMediaSessionAction("seekbackward", () =>
       this.seek(this.constructor.SEEK_BACKWARD),
@@ -24,6 +18,23 @@ export const mediaSessionControls = {
     );
     this.setMediaSessionAction("previoustrack", () => this.jump(-1));
     this.setMediaSessionAction("nexttrack", () => this.jump(1));
+  },
+
+  updateMediaMetadata() {
+    if (!("mediaSession" in navigator)) return;
+
+    this.registerMediaSessionHandlers();
+
+    if (typeof MediaMetadata !== "undefined") {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: this.book.title,
+        artist: this.book.author,
+        album: this.state.chapter?.title,
+        artwork: this.book.cover_url
+          ? [{ src: this.book.cover_url, sizes: "512x512", type: "image/jpeg" }]
+          : [],
+      });
+    }
   },
 
   setMediaSessionAction(action, handler) {
@@ -48,14 +59,43 @@ export const mediaSessionControls = {
     }
   },
 
-  updateMediaPosition() {
-    if (!("mediaSession" in navigator) || !this.engine.duration) return;
+  updateMediaPosition(positionOverride = null, durationOverride = null) {
+    if (
+      !("mediaSession" in navigator) ||
+      typeof navigator.mediaSession.setPositionState !== "function"
+    ) {
+      return;
+    }
+
+    const duration =
+      Number.isFinite(durationOverride) && durationOverride > 0
+        ? durationOverride
+        : Number.isFinite(this.engine.duration) && this.engine.duration > 0
+          ? this.engine.duration
+          : this.state.chapter?.duration_ms
+            ? this.state.chapter.duration_ms / 1000
+            : 0;
+
+    if (!Number.isFinite(duration) || duration <= 0) return;
+
+    const rawPosition = Number.isFinite(positionOverride)
+      ? positionOverride
+      : this.engine.currentTime;
+    const position = Math.min(
+      Math.max(0, Number.isFinite(rawPosition) ? rawPosition : 0),
+      duration,
+    );
+    const playbackRate =
+      Number.isFinite(this.engine.active.playbackRate) &&
+      this.engine.active.playbackRate > 0
+        ? this.engine.active.playbackRate
+        : 1;
 
     try {
       navigator.mediaSession.setPositionState({
-        duration: this.engine.duration,
-        playbackRate: this.engine.active.playbackRate,
-        position: this.engine.currentTime,
+        duration,
+        playbackRate,
+        position,
       });
     } catch (e) {}
   },

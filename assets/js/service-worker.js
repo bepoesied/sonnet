@@ -43,6 +43,8 @@ function createCacheStrategy() {
   });
 }
 
+const inFlightCaches = new Map();
+
 async function cacheBookFiles(urls) {
   const cache = await caches.open(CACHE_NAME);
 
@@ -59,6 +61,14 @@ async function cacheUrls(urls) {
   }
 }
 
+async function warmUp(url) {
+  const cache = await caches.open(CACHE_NAME);
+
+  if (url) {
+    await cacheFileIfNotCached(cache, url);
+  }
+}
+
 async function cacheFileIfNotCached(cache, url) {
   try {
     const cached = await isCached(cache, url);
@@ -71,24 +81,36 @@ async function cacheFileIfNotCached(cache, url) {
 }
 
 async function cacheFile(cache, url) {
-  log("[SW] Caching file", url);
-
-  try {
-    const response = await fetch(url, {
-      mode: "cors",
-      cache: "no-store",
-    });
-
-    if (!response.ok) {
-      throw new Error(`Failed to fetch: ${response.status}`);
-    }
-
-    await cache.put(url, response);
-    notifyClientsFileCached(url);
-  } catch (error) {
-    logCacheError(url, error);
-    throw error;
+  const pathKey = getUrlPath(url);
+  if (inFlightCaches.has(pathKey)) {
+    return inFlightCaches.get(pathKey);
   }
+
+  const task = (async () => {
+    log("[SW] Caching file", url);
+
+    try {
+      const response = await fetch(url, {
+        mode: "cors",
+        cache: "no-store",
+      });
+
+      if (!response.ok) {
+        throw new Error(`Failed to fetch: ${response.status}`);
+      }
+
+      await cache.put(url, response);
+      notifyClientsFileCached(url);
+    } catch (error) {
+      logCacheError(url, error);
+      throw error;
+    } finally {
+      inFlightCaches.delete(pathKey);
+    }
+  })();
+
+  inFlightCaches.set(pathKey, task);
+  return task;
 }
 
 function notifyClientsFileCached(url) {
@@ -162,44 +184,46 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(self.clients.claim());
 });
 
+async function clearAllCaches() {
+  const cacheNames = await caches.keys();
+  await Promise.all(
+    cacheNames.map((cacheName) => {
+      log("[SW] Deleting cache", cacheName);
+      return caches.delete(cacheName);
+    }),
+  );
+
+  const clients = await self.clients.matchAll();
+  clients.forEach((client) => {
+    client.postMessage({ type: "CACHE_CLEARED" });
+  });
+}
+
 self.addEventListener("message", (event) => {
-  if (event.data.type === "CACHE_BOOK_FILES") {
-    cacheBookFiles(event.data.urls);
+  const data = event.data;
+  if (!data || !data.type) return;
+
+  let work = null;
+
+  if (data.type === "CACHE_BOOK_FILES") {
+    work = cacheBookFiles(data.urls || []);
+  } else if (data.type === "CACHE_CHAPTER_URLS") {
+    work = cacheUrls(data.urls || []);
+  } else if (data.type === "CACHE_URLS" && Array.isArray(data.urls)) {
+    work = cacheUrls(data.urls);
+  } else if (data.type === "CACHE_ENTIRE_BOOK") {
+    work = cacheUrls(data.urls || []);
+  } else if (data.type === "WARM_UP") {
+    work = warmUp(data.url);
+  } else if (data.type === "CLEAR_PLAYED_CHAPTERS") {
+    work = clearPlayedChapters(data.urls || []);
+  } else if (data.type === "CLEAR_OTHER_BOOKS") {
+    work = clearOtherBooks(data.currentBookUrls || []);
+  } else if (data.type === "CLEAR_CACHE") {
+    work = clearAllCaches();
   }
 
-  if (event.data.type === "CACHE_URLS") {
-    cacheUrls(event.data.urls);
-  }
-
-  if (event.data.type === "CACHE_ENTIRE_BOOK") {
-    cacheUrls(event.data.urls);
-  }
-
-  if (event.data.type === "CLEAR_PLAYED_CHAPTERS") {
-    clearPlayedChapters(event.data.urls);
-  }
-
-  if (event.data.type === "CLEAR_OTHER_BOOKS") {
-    clearOtherBooks(event.data.currentBookUrls);
-  }
-
-  if (event.data.type === "CLEAR_CACHE") {
-    caches
-      .keys()
-      .then((cacheNames) => {
-        return Promise.all(
-          cacheNames.map((cacheName) => {
-            log("[SW] Deleting cache", cacheName);
-            return caches.delete(cacheName);
-          }),
-        );
-      })
-      .then(() => {
-        self.clients.matchAll().then((clients) => {
-          clients.forEach((client) => {
-            client.postMessage({ type: "CACHE_CLEARED" });
-          });
-        });
-      });
+  if (work && typeof event.waitUntil === "function") {
+    event.waitUntil(work);
   }
 });

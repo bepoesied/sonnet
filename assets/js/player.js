@@ -29,31 +29,35 @@ import { playerUI } from "./player-ui.js";
  * @typedef {Object} PlayerState
  * @property {Chapter|null} chapter - Current active chapter
  * @property {boolean} isPlaying - Toggle state for playback
- * @property {boolean} isPending - Guard during async loads
  * @property {boolean} isDragging - Guard for seek bar updates
  * @property {number} sleepTarget - Target accumulated time in seconds
  * @property {number} sleepAccumulated - Accumulated time in seconds since sleep set
+ * @property {boolean} sleepAtEndOfChapter - Pause when current chapter ends
  * @property {number} lastSync - Timestamp of last API sync
  * @property {number} lastPosition - Cached audio currentTime
  * @property {number} lastManualSeek - Timestamp of last user seek
+ * @property {number|null} warmedChapterId - Chapter ID for which SW warmup ran
+ * @property {number|null} recoveryAttemptedForChapterId - Chapter ID already retried after error
  */
 
-class AudioPlayer {
+export class AudioPlayer {
   static SEEK_FORWARD = 10;
   static SEEK_BACKWARD = -11;
   static SEEK_THRESHOLD_END = 0.5;
   static SYNC_INTERVAL_MS = 30000;
   static SYNC_RETRY_MS = 60000;
   static SEEK_LOCK_MS = 10000;
-  static LOAD_TIMEOUT_MS = 10000;
   static CACHE_LOOKAHEAD = 4;
+  static SW_WARMUP_LEAD_SECONDS = 20;
+  static URL_REFRESH_BUFFER_MS = 10 * 60 * 1000;
+  static URL_REFRESH_COOLDOWN_MS = 60 * 1000;
 
-  constructor() {
-    this.root = document.getElementById("player-root");
+  constructor(root = document.getElementById("player-root")) {
+    this.root = root;
     if (!this.root) return;
 
     this.book = JSON.parse(this.root.dataset.book);
-    this.engine = new AudioEngine();
+    this.engine = new AudioEngine(this.root);
     this.csrf = document.querySelector("meta[name='csrf-token']")?.content;
     this.progressKey = `progress_${this.book.id}`;
     this.progressSignature = this.buildProgressSignature();
@@ -61,29 +65,45 @@ class AudioPlayer {
     this.state = {
       chapter: null,
       isPlaying: false,
-      isPending: false,
       isDragging: false,
       sleepTarget: 0,
       sleepAccumulated: 0,
+      sleepAtEndOfChapter: false,
+      sleepTriggered: false,
       lastSync: 0,
       lastPosition: 0,
       lastManualSeek: 0,
+      warmedChapterId: null,
+      recoveryAttemptedForChapterId: null,
     };
 
+    this._syncTimer = null;
+    this._urlRefreshPromise = null;
+    this._lastUrlRefreshAttempt = 0;
+    this._recovering = false;
+    this._mediaSessionHandlersBound = false;
     this.el = {};
 
     this.engine.onTimeUpdate = () => this.onTimeUpdate();
     this.engine.onTrackEnded = () => this.onEnded();
-    this.engine.onTrackChanged = () => this.handleSeamlessChapterChange();
-    this.engine.onError = () => this.showErr("Playback failed");
+    this.engine.onError = () => this.handleEngineError();
     this.engine.onMetadataLoaded = () => this.onMetadataLoaded();
     this.engine.onPlay = () => {
       this.state.isPlaying = true;
       this.updatePlayState(true);
+      this.updateMediaPosition();
+      this.ensureSyncScheduled();
+    };
+    this.engine.onPlaying = () => {
+      this.state.recoveryAttemptedForChapterId = null;
+      this.state.isPlaying = true;
+      this.updatePlayState(true);
+      this.updateMediaPosition();
+      this.ensureSyncScheduled();
     };
     this.engine.onPause = () => {
-      if (this.engine.active.ended) return;
       this.state.isPlaying = false;
+      this.clearSyncTimer();
       this.updatePlayState(false);
     };
 
@@ -100,7 +120,7 @@ class AudioPlayer {
     try {
       this.renderUI();
       const { chapterId, offsetMs } = this.getStartingPosition();
-      if (chapterId) await this.goTo(chapterId, offsetMs);
+      if (chapterId) await this.goTo(chapterId, offsetMs, false);
 
       this.updateCompletionUI();
       this.showLayer("player-ui");
@@ -128,86 +148,61 @@ class AudioPlayer {
     };
   }
 
-  async goTo(cid, ms = 0, autoPlay = false) {
+  goTo(cid, ms = 0, autoPlay = false) {
     const chapter = this.findChapter(cid);
-    if (!chapter || this.state.isPending) return;
+    if (!chapter) return Promise.resolve();
 
-    await this.loadAudioIfNeeded(chapter);
-    this.setPosition(ms || 0);
+    const startSeconds = Math.max(0, (ms || 0) / 1000);
+    const shouldPlay = Boolean(autoPlay || this.state.isPlaying);
+    const isSameChapter = this.state.chapter?.id === chapter.id;
+
+    this.state.recoveryAttemptedForChapterId = null;
+    this.state.warmedChapterId = null;
     this.updateChapter(chapter);
-    this.checkCache();
+    this.state.lastPosition = startSeconds;
 
-    this.cacheCurrentAndNext();
+    const fallbackDuration = chapter.duration_ms
+      ? chapter.duration_ms / 1000
+      : 0;
+    this.updateSeekBar(startSeconds, fallbackDuration);
 
-    const nextChapter = this.getNextChapter();
-    if (nextChapter) {
-      this.engine.preloadNext(nextChapter.audio_url);
+    if (shouldPlay) {
+      this.state.sleepTriggered = false;
+      this.state.isPlaying = true;
+      this.updatePlayState(true);
     }
 
-    if (autoPlay || this.state.isPlaying) await this.play();
+    let playPromise;
+    if (isSameChapter && this.engine.active.src) {
+      this.engine.seek(startSeconds);
+      playPromise = shouldPlay ? this.engine.play() : Promise.resolve();
+    } else {
+      // Keep chapter transitions synchronous up to el.play() so backgrounded
+      // mobile browsers preserve the active audio & media session.
+      playPromise = this.engine.load(chapter.audio_url, {
+        startOffset: startSeconds,
+        autoPlay: shouldPlay,
+      });
+    }
+
+    this.updateMediaPosition(startSeconds, fallbackDuration);
+    this.checkCache();
+    this.cacheCurrentAndNext();
+    this.maybeRefreshUrlsProactively();
+
+    if (!shouldPlay) return Promise.resolve();
+
+    return this.handlePlayPromise(playPromise, chapter);
   }
 
   findChapter(cid) {
     return this.book.chapters.find((x) => x.id === cid);
   }
 
-  async loadAudioIfNeeded(chapter) {
-    if (this.state.chapter?.id === chapter.id) {
-      return;
-    }
-
-    this.state.isPending = true;
-    try {
-      await new Promise((resolve, reject) => {
-        const timeout = setTimeout(() => {
-          reject(new Error("Timeout loading audio"));
-        }, this.constructor.LOAD_TIMEOUT_MS);
-
-        const metadataHandler = () => {
-          clearTimeout(timeout);
-          this.engine.active.removeEventListener(
-            "loadedmetadata",
-            metadataHandler,
-          );
-          this.engine.active.removeEventListener("canplay", metadataHandler);
-          this.engine.active.removeEventListener("error", errorHandler);
-          resolve();
-        };
-
-        const errorHandler = () => {
-          clearTimeout(timeout);
-          this.engine.active.removeEventListener(
-            "loadedmetadata",
-            metadataHandler,
-          );
-          this.engine.active.removeEventListener("canplay", metadataHandler);
-          this.engine.active.removeEventListener("error", errorHandler);
-          reject();
-        };
-
-        this.engine.active.addEventListener("loadedmetadata", metadataHandler, {
-          once: true,
-        });
-        this.engine.active.addEventListener("canplay", metadataHandler, {
-          once: true,
-        });
-        this.engine.active.addEventListener("error", errorHandler, {
-          once: true,
-        });
-
-        this.engine.load(chapter.audio_url);
-      });
-    } catch (e) {
-      this.showErr("Failed to load audio");
-      throw e;
-    } finally {
-      this.state.isPending = false;
-    }
-  }
-
   setPosition(ms) {
-    this.engine.currentTime = ms / 1000;
-    this.state.lastPosition = this.engine.currentTime;
+    const seconds = Math.max(0, (ms || 0) / 1000);
+    this.engine.seek(seconds);
+    this.state.lastPosition = seconds;
   }
 
   updateChapter(chapter) {
@@ -219,8 +214,8 @@ class AudioPlayer {
     this.updateMediaMetadata();
   }
 
-  async play() {
-    if (this.state.isPending || !this.state.chapter) return;
+  play() {
+    if (!this.state.chapter) return Promise.resolve();
 
     if (this.book.is_completed) {
       this.book.is_completed = false;
@@ -229,27 +224,103 @@ class AudioPlayer {
       return this.goTo(this.book.chapters[0].id, 0, true);
     }
 
+    this.showLayer("player-ui");
+    this.state.recoveryAttemptedForChapterId = null;
+    this.state.sleepTriggered = false;
+    this.state.isPlaying = true;
+    this.updatePlayState(true);
+
+    const chapter = this.state.chapter;
+    const playPromise = this.engine.active.src
+      ? this.engine.play()
+      : this.engine.load(chapter.audio_url, {
+          startOffset: this.state.lastPosition || 0,
+          autoPlay: true,
+        });
+
+    return this.handlePlayPromise(playPromise, chapter);
+  }
+
+  async handlePlayPromise(playPromise, chapter) {
     try {
-      this.state.isPending = true;
-      if (!this.engine.active.src) {
-        this.engine.active.src = this.state.chapter.audio_url;
-      }
-      await this.engine.play();
+      await playPromise;
+      if (this.state.chapter?.id !== chapter.id) return;
       this.state.isPlaying = true;
+      this.updatePlayState(true);
+      this.ensureSyncScheduled();
     } catch (e) {
-      if (e.name !== "AbortError") {
+      if (this.state.chapter?.id !== chapter.id) return;
+      if (e?.name === "AbortError") return;
+
+      if (e?.name === "NotAllowedError") {
         this.state.isPlaying = false;
+        this.clearSyncTimer();
+        this.updatePlayState(false);
+        return;
+      }
+
+      await this.recoverFromPlaybackError(chapter);
+    }
+  }
+
+  handleEngineError() {
+    if (!this.state.chapter) return;
+    this.recoverFromPlaybackError(this.state.chapter);
+  }
+
+  async recoverFromPlaybackError(chapter) {
+    if (!chapter || this._recovering) return;
+
+    if (this.state.recoveryAttemptedForChapterId === chapter.id) {
+      this.state.isPlaying = false;
+      this.clearSyncTimer();
+      this.updatePlayState(false);
+      this.showErr("Playback failed");
+      return;
+    }
+
+    this._recovering = true;
+    this.state.recoveryAttemptedForChapterId = chapter.id;
+
+    const resumeSeconds =
+      this.engine.currentTime || this.state.lastPosition || 0;
+    const shouldResume = this.state.isPlaying;
+
+    try {
+      await this.refreshBookUrls();
+      if (this.state.chapter?.id !== chapter.id) return;
+
+      const updatedChapter = this.findChapter(chapter.id) || chapter;
+      this.state.chapter = updatedChapter;
+
+      const retryPromise = this.engine.load(updatedChapter.audio_url, {
+        startOffset: resumeSeconds,
+        autoPlay: shouldResume,
+      });
+
+      this._recovering = false;
+
+      if (shouldResume) {
+        await this.handlePlayPromise(retryPromise, updatedChapter);
+      }
+    } catch (e) {
+      this._recovering = false;
+      if (this.state.chapter?.id === chapter.id) {
+        this.state.isPlaying = false;
+        this.clearSyncTimer();
         this.updatePlayState(false);
         this.showErr("Playback failed");
       }
     } finally {
-      this.state.isPending = false;
+      this._recovering = false;
     }
   }
 
   pause() {
     this.engine.pause();
     this.state.isPlaying = false;
+    this.clearSyncTimer();
+    this.updatePlayState(false);
     this.save();
   }
 
@@ -260,39 +331,54 @@ class AudioPlayer {
   seek(s) {
     if (!this.engine.duration) return;
     const oldTime = this.engine.currentTime;
-    this.engine.currentTime = Math.max(
+    const nextTime = Math.max(
       0,
       Math.min(this.engine.currentTime + s, this.engine.duration),
     );
-    const seekDelta = this.engine.currentTime - oldTime;
-    if (seekDelta > 0 && this.state.sleepTarget > 0) {
+    this.engine.seek(nextTime);
+    const seekDelta = nextTime - oldTime;
+    if (
+      seekDelta > 0 &&
+      this.state.sleepTarget > 0 &&
+      !this.state.sleepAtEndOfChapter
+    ) {
       this.state.sleepAccumulated += seekDelta;
       this.updateSleepDisplay();
       if (this.state.sleepAccumulated >= this.state.sleepTarget) {
+        this.state.sleepTriggered = true;
         this.pause();
         this.clearSleep();
       }
+    } else if (this.state.sleepAtEndOfChapter) {
+      this.updateSleepDisplay();
     }
     this.recordSeek();
+    this.updateMediaPosition();
   }
 
   seekTo(seconds) {
     if (!this.engine.duration) return;
     const oldTime = this.engine.currentTime;
-    this.engine.currentTime = Math.max(
-      0,
-      Math.min(seconds, this.engine.duration),
-    );
-    const seekDelta = this.engine.currentTime - oldTime;
-    if (seekDelta > 0 && this.state.sleepTarget > 0) {
+    const nextTime = Math.max(0, Math.min(seconds, this.engine.duration));
+    this.engine.seek(nextTime);
+    const seekDelta = nextTime - oldTime;
+    if (
+      seekDelta > 0 &&
+      this.state.sleepTarget > 0 &&
+      !this.state.sleepAtEndOfChapter
+    ) {
       this.state.sleepAccumulated += seekDelta;
       this.updateSleepDisplay();
       if (this.state.sleepAccumulated >= this.state.sleepTarget) {
+        this.state.sleepTriggered = true;
         this.pause();
         this.clearSleep();
       }
+    } else if (this.state.sleepAtEndOfChapter) {
+      this.updateSleepDisplay();
     }
     this.recordSeek();
+    this.updateMediaPosition();
     this.save();
   }
 
@@ -303,41 +389,63 @@ class AudioPlayer {
 
   onTimeUpdate() {
     const { duration, currentTime } = this.engine;
-    if (!duration || !this.state.chapter) return;
+    if (!Number.isFinite(duration) || duration <= 0 || !this.state.chapter) {
+      return;
+    }
 
     if (!this.state.isDragging) {
       this.updateSeekBar(currentTime, duration);
     }
 
-    const delta = this.state.lastPosition
-      ? currentTime - this.state.lastPosition
-      : 0;
+    const delta =
+      currentTime > this.state.lastPosition
+        ? currentTime - this.state.lastPosition
+        : 0;
     this.state.lastPosition = currentTime;
 
     this.handleSleepTimer(delta);
-    this.updateMediaPosition();
+    this.updateMediaPosition(currentTime, duration);
 
     if (this.state.isPlaying) {
+      const remaining = duration - currentTime;
+      if (
+        remaining <= this.constructor.SW_WARMUP_LEAD_SECONDS &&
+        this.state.warmedChapterId !== this.state.chapter.id
+      ) {
+        this.state.warmedChapterId = this.state.chapter.id;
+        this.warmServiceWorker();
+      }
+
+      this.maybeRefreshUrlsProactively();
       this.save();
     }
   }
 
   updateSleepTimer(delta) {
+    if (this.state.sleepAtEndOfChapter) {
+      this.updateSleepDisplay();
+      return false;
+    }
+
     if (this.state.sleepTarget <= 0 || !this.state.isPlaying || delta <= 0) {
-      return;
+      return false;
     }
 
     this.state.sleepAccumulated += delta;
     this.updateSleepDisplay();
 
     if (this.state.sleepAccumulated >= this.state.sleepTarget) {
+      this.state.sleepTriggered = true;
       this.pause();
       this.clearSleep();
+      return true;
     }
+
+    return false;
   }
 
   handleSleepTimer(delta) {
-    this.updateSleepTimer(delta);
+    return this.updateSleepTimer(delta);
   }
 
   findChapterIndex(id) {
@@ -345,15 +453,41 @@ class AudioPlayer {
   }
 
   onEnded() {
+    if (!this.state.chapter) return;
+
+    if (this.state.sleepAtEndOfChapter || this.state.sleepTriggered) {
+      this.state.sleepTriggered = false;
+      this.pause();
+      this.clearSleep();
+      return;
+    }
+
+    // Account for any tail playback missed while background `timeupdate` was throttled.
+    const duration = this.engine.duration;
+    if (
+      this.state.sleepTarget > 0 &&
+      Number.isFinite(duration) &&
+      duration > this.state.lastPosition
+    ) {
+      const sleepTriggered = this.handleSleepTimer(
+        duration - this.state.lastPosition,
+      );
+      this.state.lastPosition = duration;
+      if (sleepTriggered) return;
+    }
+
     const nextChapter = this.getNextChapter();
     if (nextChapter) {
-      this.goTo(nextChapter.id, 0, this.state.isPlaying);
+      // Unconditionally auto-play the next chapter synchronously on natural track end.
+      this.goTo(nextChapter.id, 0, true);
+      this.save(true);
     } else {
       this.finish();
     }
   }
 
   getNextChapter() {
+    if (!this.state.chapter) return null;
     const idx = this.findChapterIndex(this.state.chapter.id);
     return idx !== -1 && idx < this.book.chapters.length - 1
       ? this.book.chapters[idx + 1]
@@ -368,24 +502,8 @@ class AudioPlayer {
     this.updateCompletionUI();
     this.updateLocalStorageProgress(
       this.state.chapter.id,
-      Math.floor(this.engine.duration * 1000),
+      Math.floor((this.engine.duration || 0) * 1000),
     );
-  }
-
-  handleSeamlessChapterChange() {
-    const next = this.getNextChapter();
-    if (next) {
-      this.updateChapter(next);
-
-      this.cacheCurrentAndNext();
-
-      const future = this.getNextChapter();
-      if (future) {
-        this.engine.preloadNext(future.audio_url);
-      }
-
-      this.save(true);
-    }
   }
 
   close() {
@@ -403,6 +521,8 @@ Object.assign(
   playerUI,
 );
 
-document.addEventListener("DOMContentLoaded", () => {
-  new AudioPlayer();
-});
+if (typeof document !== "undefined") {
+  document.addEventListener("DOMContentLoaded", () => {
+    new AudioPlayer();
+  });
+}

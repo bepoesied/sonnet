@@ -1,4 +1,4 @@
-import { CACHE_NAME, isCached } from "./cache-utils.js";
+import { CACHE_NAME, getUrlPath, isCached } from "./cache-utils.js";
 
 export const cacheActions = {
   async checkCache() {
@@ -17,10 +17,14 @@ export const cacheActions = {
     try {
       const cache = await caches.open(CACHE_NAME);
       const cached = await isCached(cache, url);
+      const targetPath = getUrlPath(url);
 
       const chapterLinks = this.el["chapter-list"].querySelectorAll("a");
       chapterLinks.forEach((link) => {
-        if (link.dataset.audioUrl === url) {
+        if (
+          link.dataset.audioUrl &&
+          getUrlPath(link.dataset.audioUrl) === targetPath
+        ) {
           this.setChapterCacheIcon(link, cached);
         }
       });
@@ -54,30 +58,49 @@ export const cacheActions = {
   postToServiceWorker(message) {
     if (!("serviceWorker" in navigator)) return;
 
-    navigator.serviceWorker.ready.then((registration) => {
-      registration.active.postMessage(message);
-    });
+    navigator.serviceWorker.ready
+      .then((registration) => {
+        registration.active?.postMessage(message);
+      })
+      .catch(() => {});
   },
 
   cacheCurrentAndNext() {
     if (!this.state.chapter) return;
 
     const currentIndex = this.findChapterIndex(this.state.chapter.id);
+    if (currentIndex === -1) return;
+
     const urlsToCache = [];
 
+    // Prioritize upcoming chapters first so the next background transition is
+    // already cached while the current chapter streams.
     for (
-      let i = currentIndex;
+      let i = currentIndex + 1;
       i < currentIndex + this.constructor.CACHE_LOOKAHEAD;
       i++
     ) {
-      if (i >= 0 && i < this.book.chapters.length) {
+      if (i < this.book.chapters.length) {
         urlsToCache.push(this.book.chapters[i].audio_url);
       }
     }
 
+    urlsToCache.push(this.book.chapters[currentIndex].audio_url);
+
     if (urlsToCache.length > 0) {
-      this.postToServiceWorker({ type: "CACHE_URLS", urls: urlsToCache });
+      this.postToServiceWorker({
+        type: "CACHE_CHAPTER_URLS",
+        urls: urlsToCache,
+      });
     }
+  },
+
+  warmServiceWorker() {
+    const nextChapter = this.getNextChapter();
+    this.postToServiceWorker({
+      type: "WARM_UP",
+      url: nextChapter?.audio_url || null,
+    });
   },
 
   downloadEntireBook() {
@@ -117,7 +140,9 @@ export const cacheActions = {
 export function clearServiceWorkerCache() {
   if (!("serviceWorker" in navigator)) return;
 
-  navigator.serviceWorker.ready.then((registration) => {
-    registration.active.postMessage({ type: "CLEAR_CACHE" });
-  });
+  navigator.serviceWorker.ready
+    .then((registration) => {
+      registration.active?.postMessage({ type: "CLEAR_CACHE" });
+    })
+    .catch(() => {});
 }
