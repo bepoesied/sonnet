@@ -13,10 +13,10 @@ config :sonnet, SonnetWeb.Endpoint,
 config :logger, level: :info
 
 config :tailwind,
-  path: nil
+  path: System.find_executable("tailwindcss")
 
 config :esbuild,
-  path: nil
+  path: System.find_executable("esbuild")
 
 # Runtime production configuration, including reading
 # of environment variables, is done on config/runtime.exs.

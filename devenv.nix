@@ -22,6 +22,8 @@ in
     pkgs.beam29Packages.rebar3
   ];
 
+  env.MIX_REBAR3 = "${pkgs.beam29Packages.rebar3}/bin/rebar3";
+
   languages.nix.enable = true;
   languages.elixir = {
     enable = true;
@@ -126,13 +128,37 @@ in
     };
   };
 
-  enterTest = ''
-    # Ensure dependencies are fetched before running tests
-    if [ -f mix.exs ]; then
-      echo "Fetching dependencies for test environment..."
+  tasks."app:deps" = {
+    exec = ''
+      set -euo pipefail
       mix deps.get
-    fi
+    '';
+    before = [ "devenv:git-hooks:run" "devenv:enterTest" ];
+  };
+
+  tasks."app:build-assets" = {
+    exec = ''
+      set -euo pipefail
+      pnpm --prefix assets install --frozen-lockfile
+      MIX_ENV=prod mix compile
+      MIX_ENV=prod mix assets.deploy
+    '';
+    after = [ "app:deps" ];
+  };
+
+  enterTest = ''
+    set -euo pipefail
+    mix format --check-formatted
+    MIX_ENV=test mix compile --warnings-as-errors
+    MIX_ENV=test mix test
   '';
+
+  profiles.ci.module = {
+    services.garage.enable = lib.mkForce false;
+    services.nginx.enable = lib.mkForce false;
+    services.keycloak.enable = lib.mkForce false;
+    languages.elixir.lsp.enable = lib.mkForce false;
+  };
 
   devcontainer.enable = true;
 }
