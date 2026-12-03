@@ -1,4 +1,5 @@
 {
+  "private": true,
   "dependencies": {
     "daisyui": "^5.8.0",
     "heroicons": "^2.2.0",
