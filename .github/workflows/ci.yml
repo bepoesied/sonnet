@@ -19,75 +19,34 @@ jobs:
     name: Build and test
     runs-on: ubuntu-latest
 
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_USER: sonnet
-          POSTGRES_PASSWORD: sonnet
-          POSTGRES_DB: sonnet_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U sonnet -d sonnet_test"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Install ffmpeg
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: Install Nix
+        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
 
-      - name: Set up Elixir and OTP
-        uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+      - name: Use devenv binary cache
+        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
         with:
-          otp-version: "29.1.3"
-          elixir-version: "v1.20.5"
+          name: devenv
 
-      - name: Set up pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          version: 12
+      - name: Install devenv.sh
+        run: nix profile add nixpkgs#devenv
 
-      - name: Set up Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24"
-          cache: pnpm
-          cache-dependency-path: assets/pnpm-lock.yaml
-
-      - name: Cache Mix dependencies and build
+      - name: Cache Mix and asset dependencies
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             deps
             _build
-          key: ${{ runner.os }}-mix-29.1.1-1.20.4-${{ hashFiles('mix.lock') }}
+            assets/node_modules
+          key: ${{ runner.os }}-deps-${{ hashFiles('devenv.lock') }}-${{ hashFiles('mix.lock', 'assets/pnpm-lock.yaml') }}
           restore-keys: |
-            ${{ runner.os }}-mix-29.1.1-1.20.4-
+            ${{ runner.os }}-deps-${{ hashFiles('devenv.lock') }}-
 
-      - name: Fetch Mix dependencies
-        run: mix deps.get
-
-      - name: Check formatting
-        run: mix format --check-formatted
-
-      - name: Compile and test
-        env:
-          MIX_ENV: test
-        run: |
-          mix compile --warnings-as-errors
-          mix test
+      - name: Run tests
+        run: devenv --profile ci test
 
       - name: Build assets
-        env:
-          MIX_ENV: prod
-        run: |
-          pnpm --prefix assets install --frozen-lockfile
-          mix compile
-          mix assets.deploy
+        run: devenv --profile ci tasks run app:build-assets
