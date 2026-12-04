@@ -1,7 +1,7 @@
 {
   "private": true,
   "dependencies": {
-    "daisyui": "^5.8.0",
+    "daisyui": "^5.8.3",
     "heroicons": "^2.2.0",
     "phoenix": "../deps/phoenix",
     "phoenix_html": "../deps/phoenix_html",
