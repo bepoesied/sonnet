@@ -224,13 +224,16 @@ defmodule Sonnet.Workers.IngesterTest do
     refute S3Stub.has_object?(s3, second_source)
   end
 
-  test "cancels permanent errors and respects delete_source_on_failure policy", %{s3: s3} do
-    assert {:cancel, {:ingestion_failed, :download_failed, :not_found}} =
+  test "treats :not_found as transient so delayed uploads succeed on retry and cleans up on final attempt",
+       %{s3: s3} do
+    source_key = "staging/delayed-upload"
+
+    assert {:error, {:ingestion_failed, :download_failed, :not_found}} =
              perform_job(
                Ingester,
                %{
-                 "s3_key" => "staging/missing",
-                 "original_filename" => "missing.m4b",
+                 "s3_key" => source_key,
+                 "original_filename" => "delayed.m4b",
                  "book_metadata" => %{},
                  "delete_source_on_failure" => true
                },
@@ -238,6 +241,54 @@ defmodule Sonnet.Workers.IngesterTest do
                max_attempts: 5
              )
 
+    Media.with_temp_dir(fn dir ->
+      path =
+        AudioFixtures.generate_m4b!(dir, "delayed.m4b",
+          duration_seconds: 1,
+          title: "Delayed Book"
+        )
+
+      S3Stub.put_file(s3, source_key, path)
+    end)
+
+    assert :ok =
+             perform_job(
+               Ingester,
+               %{
+                 "s3_key" => source_key,
+                 "original_filename" => "delayed.m4b",
+                 "book_metadata" => %{},
+                 "delete_source_on_failure" => true
+               },
+               attempt: 2,
+               max_attempts: 5
+             )
+
+    assert [%Book{title: "Delayed Book"}] = Repo.all(Book)
+
+    missing_key = "staging/still-missing"
+    S3Stub.fail_next(s3, :delete, missing_key, 503)
+
+    assert {:error, {:ingestion_failed, :download_failed, :not_found}} =
+             perform_job(
+               Ingester,
+               %{
+                 "s3_key" => missing_key,
+                 "original_filename" => "missing.m4b",
+                 "book_metadata" => %{},
+                 "delete_source_on_failure" => true
+               },
+               attempt: 5,
+               max_attempts: 5
+             )
+
+    assert_enqueued(
+      worker: S3ObjectCleanup,
+      args: %{"s3_key" => missing_key, "only_if_unreferenced" => false}
+    )
+  end
+
+  test "cancels permanent errors and respects delete_source_on_failure policy", %{s3: s3} do
     staging_corrupt = "staging/corrupt"
     S3Stub.put_object(s3, staging_corrupt, "not real audio")
 
