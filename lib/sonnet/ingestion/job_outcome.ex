@@ -12,7 +12,6 @@ defmodule Sonnet.Ingestion.JobOutcome do
   @doc """
   Returns `true` if `reason` represents a permanent (non-retryable) error.
   """
-  def permanent_error?(:not_found), do: true
   def permanent_error?({:permanent, _}), do: true
   def permanent_error?({:transaction_failed, _op, %Ecto.Changeset{}, _changes}), do: true
   def permanent_error?(_), do: false
