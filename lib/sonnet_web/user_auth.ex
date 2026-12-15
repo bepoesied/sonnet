@@ -249,25 +249,15 @@ defmodule SonnetWeb.UserAuth do
   def on_mount(:require_admin, _params, session, socket) do
     socket = mount_current_scope(socket, session)
 
-    cond do
-      is_nil(socket.assigns.current_scope) or is_nil(socket.assigns.current_scope.user) ->
-        socket =
-          socket
-          |> Phoenix.LiveView.put_flash(:error, "You must log in to access this page.")
-          |> Phoenix.LiveView.redirect(to: ~p"/auth/authorize")
+    if Scope.can_manage_library?(socket.assigns.current_scope) do
+      {:cont, socket}
+    else
+      socket =
+        socket
+        |> Phoenix.LiveView.put_flash(:error, "You do not have permission to access this page.")
+        |> Phoenix.LiveView.redirect(to: ~p"/library")
 
-        {:halt, socket}
-
-      Scope.can_manage_library?(socket.assigns.current_scope) ->
-        {:cont, socket}
-
-      true ->
-        socket =
-          socket
-          |> Phoenix.LiveView.put_flash(:error, "You do not have permission to access this page.")
-          |> Phoenix.LiveView.redirect(to: ~p"/library")
-
-        {:halt, socket}
+      {:halt, socket}
     end
   end
 
@@ -324,18 +314,13 @@ defmodule SonnetWeb.UserAuth do
   Plug for routes that require admin privileges when admin groups are configured.
   """
   def require_admin_user(conn, _opts) do
-    cond do
-      is_nil(conn.assigns.current_scope) or is_nil(conn.assigns.current_scope.user) ->
-        require_authenticated_user(conn, [])
-
-      Scope.can_manage_library?(conn.assigns.current_scope) ->
-        conn
-
-      true ->
-        conn
-        |> put_flash(:error, "You do not have permission to access this page.")
-        |> redirect(to: ~p"/library")
-        |> halt()
+    if Scope.can_manage_library?(conn.assigns.current_scope) do
+      conn
+    else
+      conn
+      |> put_flash(:error, "You do not have permission to access this page.")
+      |> redirect(to: ~p"/library")
+      |> halt()
     end
   end
 

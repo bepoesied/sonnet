@@ -74,7 +74,6 @@ defmodule SonnetWeb.Router do
     end
   end
 
-  # Admin-restricted routes (open to all authenticated users when SONNET_ADMIN_GROUPS is unset)
   scope "/", SonnetWeb do
     pipe_through [:browser, :require_authenticated_user, :require_admin_user]
 

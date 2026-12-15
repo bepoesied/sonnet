@@ -117,20 +117,16 @@ defmodule SonnetWeb.AdminPermissionsTest do
       refute has_element?(view, "#edit-book-#{book.id}")
       refute has_element?(view, "#delete-book-#{book.id}")
 
-      # Direct navigation to edit route redirects back to /library
       assert {:error, {:live_redirect, %{to: "/library", flash: %{"error" => _}}}} =
                live(conn, ~p"/library/books/#{book.id}/edit")
 
-      # Live patching to edit route does not open the edit modal
       render_patch(view, ~p"/library/books/#{book.id}/edit")
       refute has_element?(view, "#edit-book-modal")
       assert_patched(view, ~p"/library")
 
-      # Forged delete event is rejected server-side
       render_hook(view, "delete_book", %{"id" => to_string(book.id)})
       assert Library.get_book(book.id) != nil
 
-      # Upload and Oban routes redirect non-admins back to /library
       for path <- [~p"/ingest", ~p"/multi-ingest", ~p"/oban"] do
         resp_conn = get(conn, path)
         assert redirected_to(resp_conn) == ~p"/library"
@@ -168,7 +164,6 @@ defmodule SonnetWeb.AdminPermissionsTest do
       assert has_element?(view, "#edit-book-#{book.id}")
       assert has_element?(view, "#delete-book-#{book.id}")
 
-      # Admin can open edit modal and update book
       {:ok, edit_view, _html} = live(conn, ~p"/library/books/#{book.id}/edit")
       assert has_element?(edit_view, "#edit-book-modal")
 
@@ -179,14 +174,12 @@ defmodule SonnetWeb.AdminPermissionsTest do
       assert_patched(edit_view, ~p"/library")
       assert Library.get_book(book.id).title == "Dune Messiah"
 
-      # Admin can delete book
       view
       |> element("#delete-book-#{book.id}")
       |> render_click()
 
       assert Library.get_book(book.id) == nil
 
-      # Admin can access upload pages and pass Oban's admin plug + on_mount hook
       {:ok, _ingest_view, _html} = live(conn, ~p"/ingest")
       {:ok, _multi_view, _html} = live(conn, ~p"/multi-ingest")
 
