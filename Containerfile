@@ -1,7 +1,7 @@
 # https://bob.hex.pm/docker?repo=hexpm/elixir&os=debian&sort=elixir_version,erlang_version,os_version
 ARG BUILDER_IMAGE="docker.io/hexpm/elixir:1.20.4-erlang-29.1.1-debian-trixie-20261005-slim"
 ARG NODE_BUILDER_IMAGE="ghcr.io/pnpm/pnpm:12.23.0@sha256:349c846c6c9dab76b2f6fbf4b2df14d5a8c9b2a0fce92fc7e5c2eec3f437e801"
-ARG RUNNER_IMAGE="docker.io/debian:trixie-20261005-slim@sha256:a29215f6a35e51e22adffa17f89e9d2ef06214e64a2bad10d765c46aea49f11f"
+ARG RUNNER_IMAGE="docker.io/debian:trixie-20261123-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0"
 ARG NODE_VERSION=24.22.2
 
 FROM ${NODE_BUILDER_IMAGE} AS node-builder
