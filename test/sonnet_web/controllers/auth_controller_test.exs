@@ -6,6 +6,7 @@ defmodule SonnetWeb.AuthControllerTest do
   alias Oidcc.Plug.AuthorizationCallback
   alias Oidcc.Plug.Authorize
   alias Sonnet.Accounts
+  alias Sonnet.Accounts.Scope
   alias Sonnet.Accounts.UserToken
   alias Sonnet.Repo
   alias SonnetWeb.AuthController
@@ -88,6 +89,29 @@ defmodule SonnetWeb.AuthControllerTest do
 
       assert {%Accounts.User{sub: ^sub, groups: ["sonnet-admins"]}, _inserted_at} =
                Accounts.get_user_by_session_token(token)
+    end
+
+    test "redirects already-logged-in users to home", %{conn: conn} do
+      sub = "oidc-web-existing-#{System.unique_integer([:positive])}"
+      {:ok, user} = Accounts.register_user(%{sub: sub, name: "Existing User"})
+
+      conn =
+        conn
+        |> base_callback_conn()
+        |> assign(:current_scope, Scope.for_user(user))
+        |> put_private(
+          AuthorizationCallback,
+          {:ok,
+           {:token,
+            %{
+              "sub" => sub,
+              "name" => "Existing User",
+              "picture" => "https://example.test/avatar.png"
+            }}}
+        )
+        |> AuthController.callback(%{})
+
+      assert redirected_to(conn) == ~p"/"
     end
 
     test "renders an error page on provider failure without leaking internals", %{conn: conn} do
