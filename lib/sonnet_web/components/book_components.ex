@@ -9,6 +9,7 @@ defmodule SonnetWeb.BookComponents do
   """
   attr :id, :string, required: true
   attr :book, :any, required: true
+  attr :can_manage, :boolean, default: false
 
   def book_card(assigns) do
     ~H"""
@@ -43,6 +44,8 @@ defmodule SonnetWeb.BookComponents do
 
         <div class="absolute top-2 right-2 z-10 flex gap-2">
           <.link
+            :if={@can_manage}
+            id={"edit-book-#{@book.id}"}
             patch={~p"/library/books/#{@book.id}/edit"}
             class="text-white/70 hover:text-white opacity-0 transition-opacity group-hover:opacity-100 [@media(hover:none)]:group-focus:opacity-100 group-focus-visible:opacity-100 group-has-focus-visible:opacity-100 focus:outline-none"
             title="Edit Book"
@@ -51,6 +54,8 @@ defmodule SonnetWeb.BookComponents do
             <.icon name="hero-pencil" class="size-8" />
           </.link>
           <button
+            :if={@can_manage}
+            id={"delete-book-#{@book.id}"}
             type="button"
             phx-click="delete_book"
             phx-value-id={@book.id}

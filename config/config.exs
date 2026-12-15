@@ -51,6 +51,8 @@ config :sonnet, SonnetWeb.AuthController,
   provider: Sonnet.OIDC,
   mobile_redirect_uris: ["sonnet://auth/callback"]
 
+config :sonnet, admin_groups: []
+
 config :ex_aws, http_client: ExAws.Request.Req
 
 # Configure esbuild (the version is required)

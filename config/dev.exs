@@ -6,7 +6,8 @@ config :ex_aws,
 
 config :sonnet,
   ingest_bucket: "sonnet-dev",
-  ingest_prefix: ""
+  ingest_prefix: "",
+  admin_groups: ["sonnet-admins"]
 
 config :ex_aws, :s3,
   host: "localhost",

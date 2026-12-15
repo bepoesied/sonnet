@@ -28,4 +28,49 @@ defmodule Sonnet.Accounts.Scope do
   end
 
   def for_user(nil), do: %__MODULE__{user: nil}
+
+  @doc """
+  Returns the configured admin OIDC group names.
+  """
+  def admin_groups do
+    Application.get_env(:sonnet, :admin_groups, [])
+  end
+
+  @doc """
+  Returns true when admin restrictions are enabled (at least one admin group is configured).
+  """
+  def admin_restrictions_enabled? do
+    admin_groups() != []
+  end
+
+  @doc """
+  Returns true when the scope belongs to a user in at least one configured admin group.
+  """
+  def admin?(%__MODULE__{user: %User{groups: groups}}) when is_list(groups) do
+    case admin_groups() do
+      [] -> false
+      configured -> Enum.any?(groups, &(&1 in configured))
+    end
+  end
+
+  def admin?(_), do: false
+
+  @doc """
+  Returns true when the scope is allowed to upload, edit, and delete books.
+
+  When no admin groups are configured, all authenticated users are allowed.
+  """
+  def can_manage_library?(%__MODULE__{user: %User{}} = scope) do
+    not admin_restrictions_enabled?() or admin?(scope)
+  end
+
+  def can_manage_library?(_), do: false
+
+  @doc """
+  Returns true when the scope is allowed to access the Oban dashboard.
+
+  When no admin groups are configured, all authenticated users are allowed.
+  """
+  def can_access_oban?(%__MODULE__{} = scope), do: can_manage_library?(scope)
+  def can_access_oban?(_), do: false
 end

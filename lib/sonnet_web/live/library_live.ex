@@ -1,5 +1,6 @@
 defmodule SonnetWeb.LibraryLive do
   use SonnetWeb, :live_view
+  alias Sonnet.Accounts.Scope
   alias Sonnet.Library
 
   @impl true
@@ -9,6 +10,7 @@ defmodule SonnetWeb.LibraryLive do
 
     socket =
       socket
+      |> assign(:can_manage_library, Scope.can_manage_library?(socket.assigns.current_scope))
       |> assign(:search, "")
       |> assign(:search_form, to_form(%{"term" => ""}))
       |> stream(:books, Library.list_books(user_id))
@@ -22,24 +24,31 @@ defmodule SonnetWeb.LibraryLive do
   end
 
   defp apply_action(socket, :edit, %{"id" => id}) do
-    with {:ok, book_id} <- parse_id(id),
-         book when not is_nil(book) <- Library.get_book(book_id) do
-      socket
-      |> allow_upload(:cover,
-        accept: ~w(.jpg .jpeg .png .webp .gif .bmp),
-        max_entries: 1,
-        max_file_size: 10_000_000,
-        auto_upload: true
-      )
-      |> assign(:page_title, "Edit Book")
-      |> assign(:editing_book, book)
-      |> assign(:edit_form, to_form(Sonnet.Library.Book.changeset(book, %{})))
-    else
-      _ ->
+    if Scope.can_manage_library?(socket.assigns.current_scope) do
+      with {:ok, book_id} <- parse_id(id),
+           book when not is_nil(book) <- Library.get_book(book_id) do
         socket
-        |> put_flash(:error, "Book not found")
-        |> push_patch(to: ~p"/library")
-        |> apply_action(:index, %{})
+        |> allow_upload(:cover,
+          accept: ~w(.jpg .jpeg .png .webp .gif .bmp),
+          max_entries: 1,
+          max_file_size: 10_000_000,
+          auto_upload: true
+        )
+        |> assign(:page_title, "Edit Book")
+        |> assign(:editing_book, book)
+        |> assign(:edit_form, to_form(Sonnet.Library.Book.changeset(book, %{})))
+      else
+        _ ->
+          socket
+          |> put_flash(:error, "Book not found")
+          |> push_patch(to: ~p"/library")
+          |> apply_action(:index, %{})
+      end
+    else
+      socket
+      |> put_flash(:error, "You do not have permission to edit books")
+      |> push_patch(to: ~p"/library")
+      |> apply_action(:index, %{})
     end
   end
 
@@ -58,6 +67,8 @@ defmodule SonnetWeb.LibraryLive do
         <div class="flex items-center gap-6 px-2 py-12">
           <h1 class="text-4xl font-bold tracking-tight">Library</h1>
           <.link
+            :if={@can_manage_library}
+            id="upload-book-link"
             navigate={~p"/ingest"}
             class="btn btn-primary btn-circle shadow-md hover:scale-110 transition-transform"
             title="Upload Book"
@@ -92,12 +103,17 @@ defmodule SonnetWeb.LibraryLive do
           phx-update="stream"
           class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4 sm:gap-8 px-2"
         >
-          <.book_card :for={{id, book} <- @streams.books} id={id} book={book} />
+          <.book_card
+            :for={{id, book} <- @streams.books}
+            id={id}
+            book={book}
+            can_manage={@can_manage_library}
+          />
         </div>
       </div>
 
       <.modal
-        :if={@live_action == :edit}
+        :if={@live_action == :edit && @can_manage_library && @edit_form}
         id="edit-book-modal"
         show
         on_cancel={JS.patch(~p"/library")}
@@ -198,61 +214,75 @@ defmodule SonnetWeb.LibraryLive do
 
   @impl true
   def handle_event("delete_book", %{"id" => id}, socket) do
-    with {:ok, book_id} <- parse_id(id),
-         {:ok, _book} <- Library.delete_book(book_id) do
-      socket =
-        socket
-        |> put_flash(:info, "Book deleted successfully")
-        |> stream_delete(:books, %{id: book_id})
+    if Scope.can_manage_library?(socket.assigns.current_scope) do
+      with {:ok, book_id} <- parse_id(id),
+           {:ok, _book} <- Library.delete_book(book_id) do
+        socket =
+          socket
+          |> put_flash(:info, "Book deleted successfully")
+          |> stream_delete(:books, %{id: book_id})
 
-      {:noreply, socket}
+        {:noreply, socket}
+      else
+        _ -> {:noreply, put_flash(socket, :error, "Failed to delete book")}
+      end
     else
-      _ -> {:noreply, put_flash(socket, :error, "Failed to delete book")}
+      {:noreply, put_flash(socket, :error, "You do not have permission to delete books")}
     end
   end
 
   @impl true
   def handle_event("validate_edit", %{"book" => book_params}, socket) do
-    changeset =
-      socket.assigns.editing_book
-      |> Sonnet.Library.Book.changeset(book_params)
-      |> Map.put(:action, :validate)
+    if Scope.can_manage_library?(socket.assigns.current_scope) and
+         not is_nil(socket.assigns.editing_book) do
+      changeset =
+        socket.assigns.editing_book
+        |> Sonnet.Library.Book.changeset(book_params)
+        |> Map.put(:action, :validate)
 
-    {:noreply, assign(socket, :edit_form, to_form(changeset))}
+      {:noreply, assign(socket, :edit_form, to_form(changeset))}
+    else
+      {:noreply, put_flash(socket, :error, "You do not have permission to edit books")}
+    end
   end
 
   @impl true
   def handle_event("save_edit", %{"book" => book_params}, socket) do
-    book = socket.assigns.editing_book
+    if Scope.can_manage_library?(socket.assigns.current_scope) and
+         not is_nil(socket.assigns.editing_book) do
+      book = socket.assigns.editing_book
 
-    cover_s3_key =
-      consume_uploaded_entries(socket, :cover, fn %{path: path}, entry ->
-        cover_s3_key = Sonnet.Media.process_cover_upload(path, entry.client_name)
-        {:ok, cover_s3_key}
-      end)
-      |> case do
-        [key] -> key
-        [] -> nil
+      cover_s3_key =
+        consume_uploaded_entries(socket, :cover, fn %{path: path}, entry ->
+          cover_s3_key = Sonnet.Media.process_cover_upload(path, entry.client_name)
+          {:ok, cover_s3_key}
+        end)
+        |> case do
+          [key] -> key
+          [] -> nil
+        end
+
+      book_params =
+        if cover_s3_key do
+          Map.put(book_params, "cover_s3_key", cover_s3_key)
+        else
+          book_params
+        end
+
+      case Library.update_book(book.id, book_params) do
+        {:ok, _updated_book} ->
+          socket =
+            socket
+            |> put_flash(:info, "Book updated successfully")
+            |> push_patch(to: ~p"/library")
+
+          {:noreply, socket}
+
+        {:error, changeset} ->
+          {:noreply, assign(socket, :edit_form, to_form(changeset))}
       end
-
-    book_params =
-      if cover_s3_key do
-        Map.put(book_params, "cover_s3_key", cover_s3_key)
-      else
-        book_params
-      end
-
-    case Library.update_book(book.id, book_params) do
-      {:ok, _updated_book} ->
-        socket =
-          socket
-          |> put_flash(:info, "Book updated successfully")
-          |> push_patch(to: ~p"/library")
-
-        {:noreply, socket}
-
-      {:error, changeset} ->
-        {:noreply, assign(socket, :edit_form, to_form(changeset))}
+    else
+      {:noreply, put_flash(socket, :error, "You do not have permission to edit books")}
     end
   end
 

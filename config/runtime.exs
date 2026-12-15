@@ -38,6 +38,21 @@ if config_env() == :prod do
         |> Enum.reject(&(&1 == ""))
     end
 
+  admin_groups =
+    case System.get_env("SONNET_ADMIN_GROUPS") do
+      nil ->
+        []
+
+      raw ->
+        raw
+        |> String.split(",", trim: true)
+        |> Enum.map(&String.trim/1)
+        |> Enum.reject(&(&1 == ""))
+        |> Enum.uniq()
+    end
+
+  config :sonnet, admin_groups: admin_groups
+
   config :sonnet, SonnetWeb.AuthController,
     client_id: oidc_env!.("SONNET_OIDC_CLIENT_ID", "SONNET_OIDCC_CLIENT_ID"),
     client_secret: oidc_env!.("SONNET_OIDC_CLIENT_SECRET", "SONNET_OIDCC_CLIENT_SECRET"),

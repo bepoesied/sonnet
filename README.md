@@ -51,6 +51,12 @@ environment.
 - `SONNET_OIDC_CLIENT_SECRET`: Your confidential OIDC client secret.
 - `SONNET_MOBILE_REDIRECT_URIS`: (Optional) Comma-separated list of exact
   allowlisted mobile callback URIs (default: `sonnet://auth/callback`).
+- `SONNET_ADMIN_GROUPS`: (Optional) Comma-separated list of exact OIDC group
+  names granted admin permissions (e.g., `sonnet-admins`). When set, Sonnet
+  requests the `groups` OIDC scope, syncs the `groups` claim on login, and
+  restricts uploading, editing, and deleting books as well as accessing `/oban`
+  to users in at least one listed group. When unset or empty, all authenticated
+  users have access.
 
 Sonnet uses a single confidential OIDC client for both web and mobile login.
 Register `https://<PHX_HOST>/auth/callback` as the redirect URI in your identity

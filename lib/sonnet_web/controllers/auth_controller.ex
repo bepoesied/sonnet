@@ -4,8 +4,10 @@ defmodule SonnetWeb.AuthController do
   alias Oidcc.Plug.AuthorizationCallback
   alias Oidcc.Plug.Authorize
   alias Sonnet.Accounts
+  alias Sonnet.Accounts.Scope
   alias SonnetWeb.UserAuth
 
+  @provider Application.compile_env(:sonnet, [__MODULE__, :provider])
   @mobile_auth_session_key :mobile_auth
   @mobile_state_prefix "mobile:"
   # Base64url (no padding) of a 32-byte SHA-256 digest is always 43 characters
@@ -15,20 +17,11 @@ defmodule SonnetWeb.AuthController do
 
   plug :prepare_web_authorize when action in [:authorize]
   plug :prepare_mobile_authorize when action in [:mobile_authorize]
-
-  plug Authorize,
-       [
-         provider: Application.compile_env(:sonnet, [__MODULE__, :provider]),
-         client_id: &__MODULE__.client_id/0,
-         client_secret: &__MODULE__.client_secret/0,
-         redirect_uri: &__MODULE__.callback_uri/0,
-         scopes: ["openid", "profile"]
-       ]
-       when action in [:authorize, :mobile_authorize]
+  plug :authorize_with_oidc when action in [:authorize, :mobile_authorize]
 
   plug AuthorizationCallback,
        [
-         provider: Application.compile_env(:sonnet, [__MODULE__, :provider]),
+         provider: @provider,
          client_id: &__MODULE__.client_id/0,
          client_secret: &__MODULE__.client_secret/0,
          redirect_uri: &__MODULE__.callback_uri/0,
@@ -85,6 +78,28 @@ defmodule SonnetWeb.AuthController do
   def mobile_redirect_uris do
     Application.get_env(:sonnet, __MODULE__, [])
     |> Keyword.get(:mobile_redirect_uris, ["sonnet://auth/callback"])
+  end
+
+  @doc false
+  def scopes do
+    if Scope.admin_restrictions_enabled?() do
+      ["openid", "profile", "groups"]
+    else
+      ["openid", "profile"]
+    end
+  end
+
+  defp authorize_with_oidc(conn, _opts) do
+    opts =
+      Authorize.init(
+        provider: @provider,
+        client_id: &__MODULE__.client_id/0,
+        client_secret: &__MODULE__.client_secret/0,
+        redirect_uri: &__MODULE__.callback_uri/0,
+        scopes: scopes()
+      )
+
+    Authorize.call(conn, opts)
   end
 
   defp prepare_web_authorize(conn, _opts) do
@@ -187,9 +202,9 @@ defmodule SonnetWeb.AuthController do
   end
 
   defp handle_web_callback(
-         %Plug.Conn{private: %{AuthorizationCallback => {:ok, {_token, userinfo}}}} = conn
+         %Plug.Conn{private: %{AuthorizationCallback => {:ok, {token, userinfo}}}} = conn
        ) do
-    case Accounts.upsert_user(userinfo) do
+    case Accounts.upsert_user(userinfo, extract_id_token_claims(token)) do
       {:ok, user} ->
         conn
         |> put_flash(:info, "Signed in successfully.")
@@ -209,10 +224,10 @@ defmodule SonnetWeb.AuthController do
   end
 
   defp handle_mobile_callback(
-         %Plug.Conn{private: %{AuthorizationCallback => {:ok, {_token, userinfo}}}} = conn,
+         %Plug.Conn{private: %{AuthorizationCallback => {:ok, {token, userinfo}}}} = conn,
          mobile_auth
        ) do
-    with {:ok, user} <- Accounts.upsert_user(userinfo),
+    with {:ok, user} <- Accounts.upsert_user(userinfo, extract_id_token_claims(token)),
          {:ok, code} <-
            Accounts.create_mobile_auth_code(user, %{
              code_challenge: mobile_auth.code_challenge,
@@ -234,6 +249,12 @@ defmodule SonnetWeb.AuthController do
   defp handle_mobile_callback(conn, mobile_auth) do
     redirect_mobile_error(conn, mobile_auth, "authentication_failed")
   end
+
+  defp extract_id_token_claims(%Oidcc.Token{id: %Oidcc.Token.Id{claims: claims}})
+       when is_map(claims),
+       do: claims
+
+  defp extract_id_token_claims(_token), do: %{}
 
   defp redirect_mobile_error(conn, mobile_auth, error_code) do
     redirect_url =
