@@ -68,7 +68,6 @@ defmodule SonnetWeb.Router do
 
     live_session :require_authenticated_user,
       on_mount: [{SonnetWeb.UserAuth, :require_authenticated}] do
-      live "/users/settings", UserLive.Settings, :edit
       live "/library", LibraryLive, :index
       live "/library/books/:id/edit", LibraryLive, :edit
     end
