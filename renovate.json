@@ -3,5 +3,70 @@
   "extends": ["local>bepoesied/renovate-config"],
   "npm": {
     "rangeStrategy": "bump"
-  }
+  },
+  "customDatasources": {
+    "hexpm-elixir": {
+      "defaultRegistryUrlTemplate": "https://bob.hex.pm/api/docker?repo=hexpm/elixir&elixir_version=1.&erlang_version=29.&os=debian&os_version=trixie-&sort=elixir_version,erlang_version,os_version",
+      "format": "json",
+      "transformTemplates": [
+        "{\"releases\": tags[\"amd64\" in archs and \"arm64\" in archs].{\"version\": tag, \"releaseTimestamp\": built_at}}"
+      ]
+    }
+  },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Update hexpm/elixir image in Containerfile via Bob Docker API (avoids Docker Registry v2 tags/list 504 timeout)",
+      "managerFilePatterns": ["/(^|/)Containerfile$/"],
+      "matchStrings": [
+        "ARG BUILDER_IMAGE=\"(?<depName>docker\\.io/hexpm/elixir):(?<currentValue>[^@\"]+)\""
+      ],
+      "datasourceTemplate": "custom.hexpm-elixir",
+      "versioningTemplate": "loose"
+    },
+    {
+      "customType": "regex",
+      "description": "Update NODE_VERSION ARG in Containerfile",
+      "managerFilePatterns": ["/(^|/)Containerfile$/"],
+      "matchStrings": [
+        "ARG NODE_VERSION=(?<currentValue>\\d+(?:\\.\\d+){0,2})\\s"
+      ],
+      "depNameTemplate": "node",
+      "datasourceTemplate": "node-version",
+      "versioningTemplate": "node"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Disable default docker lookup for hexpm/elixir (handled by custom.hexpm-elixir datasource)",
+      "matchManagers": ["dockerfile"],
+      "matchPackageNames": ["docker.io/hexpm/elixir", "hexpm/elixir"],
+      "enabled": false
+    },
+    {
+      "description": "Only allow stable Debian slim tags from Bob (major/codename bounds are set in customDatasources.hexpm-elixir)",
+      "matchDatasources": ["custom.hexpm-elixir"],
+      "matchPackageNames": ["docker.io/hexpm/elixir"],
+      "allowedVersions": "/^\\d+\\.\\d+\\.\\d+-erlang-\\d+\\.\\d+(?:\\.\\d+)*-debian-[a-z]+-\\d+-slim$/"
+    },
+    {
+      "description": "Keep Debian runner image updated within Debian Trixie slim",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["docker.io/debian", "debian"],
+      "versioning": "regex:^(?<compatibility>trixie)-(?<patch>\\d{8})-slim$"
+    },
+    {
+      "description": "Keep pnpm container image within v12.x",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["ghcr.io/pnpm/pnpm"],
+      "allowedVersions": "/^12\\.\\d+\\.\\d+$/"
+    },
+    {
+      "description": "Keep Node.js in Containerfile within v24.x",
+      "matchFileNames": ["Containerfile"],
+      "matchDatasources": ["node-version"],
+      "matchPackageNames": ["node"],
+      "allowedVersions": "^24.0.0"
+    }
+  ]
 }
