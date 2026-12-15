@@ -38,14 +38,16 @@ defmodule Sonnet.Accounts do
 
   @doc """
   Finds the local user for an OIDC subject, creating it when first seen and
-  refreshing display name and avatar URL from standard OIDC claims.
+  refreshing display name, avatar URL, and OIDC group memberships from claims.
   """
-  @spec upsert_user(map()) :: {:ok, User.t()} | {:error, Ecto.Changeset.t()}
-  def upsert_user(userinfo) when is_map(userinfo) do
+  @spec upsert_user(map(), map()) :: {:ok, User.t()} | {:error, Ecto.Changeset.t()}
+  def upsert_user(userinfo, id_token_claims \\ %{})
+      when is_map(userinfo) and is_map(id_token_claims) do
     register_user(%{
       sub: Map.get(userinfo, "sub"),
       name: Map.get(userinfo, "name"),
-      avatar_url: Map.get(userinfo, "picture")
+      avatar_url: Map.get(userinfo, "picture"),
+      groups: extract_groups(userinfo, id_token_claims)
     })
   end
 
@@ -65,11 +67,30 @@ defmodule Sonnet.Accounts do
     %User{}
     |> User.oidc_changeset(attrs)
     |> Repo.insert(
-      on_conflict: {:replace, [:name, :avatar_url, :updated_at]},
+      on_conflict: {:replace, [:name, :avatar_url, :groups, :updated_at]},
       conflict_target: :sub,
       returning: true
     )
   end
+
+  defp extract_groups(userinfo, id_token_claims) do
+    raw_groups =
+      case Map.get(userinfo, "groups") do
+        nil -> Map.get(id_token_claims, "groups")
+        value -> value
+      end
+
+    normalize_groups(raw_groups)
+  end
+
+  defp normalize_groups(groups) when is_list(groups) do
+    groups
+    |> Enum.filter(&(is_binary(&1) and &1 != ""))
+    |> Enum.uniq()
+  end
+
+  defp normalize_groups(group) when is_binary(group) and group != "", do: [group]
+  defp normalize_groups(_), do: []
 
   ## Settings
 

@@ -62,6 +62,34 @@ defmodule SonnetWeb.AuthControllerTest do
                Accounts.get_user_by_session_token(token)
     end
 
+    test "syncs OIDC groups from userinfo and ID token claims", %{conn: conn} do
+      sub = "oidc-web-groups-#{System.unique_integer([:positive])}"
+
+      id_token = %Oidcc.Token{
+        id: %Oidcc.Token.Id{claims: %{"groups" => ["sonnet-admins"]}}
+      }
+
+      conn =
+        conn
+        |> base_callback_conn()
+        |> put_private(
+          AuthorizationCallback,
+          {:ok,
+           {id_token,
+            %{
+              "sub" => sub,
+              "name" => "OIDC Admin User"
+            }}}
+        )
+        |> AuthController.callback(%{})
+
+      assert redirected_to(conn) == ~p"/"
+      token = get_session(conn, :user_token)
+
+      assert {%Accounts.User{sub: ^sub, groups: ["sonnet-admins"]}, _inserted_at} =
+               Accounts.get_user_by_session_token(token)
+    end
+
     test "renders an error page on provider failure without leaking internals", %{conn: conn} do
       conn =
         conn

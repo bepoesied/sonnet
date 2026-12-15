@@ -69,13 +69,29 @@ defmodule SonnetWeb.Router do
     live_session :require_authenticated_user,
       on_mount: [{SonnetWeb.UserAuth, :require_authenticated}] do
       live "/users/settings", UserLive.Settings, :edit
-      live "/ingest", BookLive.Ingest, :ingest
-      live "/multi-ingest", BookLive.MultiIngest, :ingest
       live "/library", LibraryLive, :index
       live "/library/books/:id/edit", LibraryLive, :edit
     end
+  end
 
-    oban_dashboard("/oban")
+  scope "/", SonnetWeb do
+    pipe_through [:browser, :require_authenticated_user, :require_admin_user]
+
+    live_session :require_admin,
+      on_mount: [
+        {SonnetWeb.UserAuth, :require_authenticated},
+        {SonnetWeb.UserAuth, :require_admin}
+      ] do
+      live "/ingest", BookLive.Ingest, :ingest
+      live "/multi-ingest", BookLive.MultiIngest, :ingest
+    end
+
+    oban_dashboard("/oban",
+      on_mount: [
+        {SonnetWeb.UserAuth, :require_authenticated},
+        {SonnetWeb.UserAuth, :require_admin}
+      ]
+    )
   end
 
   scope "/auth", SonnetWeb do

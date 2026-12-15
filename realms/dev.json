@@ -747,6 +747,34 @@
   "clientScopes": [
     {
       "attributes": {
+        "consent.screen.text": "",
+        "display.on.consent.screen": "false",
+        "include.in.token.scope": "true"
+      },
+      "description": "OpenID Connect group memberships",
+      "id": "8e7f1b4c-6a92-4e85-b6d4-2c1a0e3f9a11",
+      "name": "groups",
+      "protocol": "openid-connect",
+      "protocolMappers": [
+        {
+          "config": {
+            "access.token.claim": "true",
+            "claim.name": "groups",
+            "full.path": "false",
+            "id.token.claim": "true",
+            "introspection.token.claim": "true",
+            "userinfo.token.claim": "true"
+          },
+          "consentRequired": false,
+          "id": "3d9c5a12-4b78-4f01-9e23-7a5b6c8d9e02",
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper"
+        }
+      ]
+    },
+    {
+      "attributes": {
         "consent.screen.text": "${addressScopeConsentText}",
         "display.on.consent.screen": "true",
         "include.in.token.scope": "true"
@@ -1781,7 +1809,8 @@
         "acr",
         "profile",
         "roles",
-        "basic"
+        "basic",
+        "groups"
       ],
       "description": "",
       "directAccessGrantsEnabled": false,
@@ -2048,7 +2077,18 @@
   ],
   "failureFactor": 30,
   "firstBrokerLoginFlow": "first broker login",
-  "groups": [],
+  "groups": [
+    {
+      "name": "sonnet-admins",
+      "path": "/sonnet-admins",
+      "subGroups": []
+    },
+    {
+      "name": "sonnet-users",
+      "path": "/sonnet-users",
+      "subGroups": []
+    }
+  ],
   "id": "93858188-f7e5-4732-b572-68c1604cacb4",
   "identityProviderMappers": [],
   "identityProviders": [],
@@ -2616,7 +2656,9 @@
       "emailVerified": false,
       "enabled": true,
       "firstName": "user",
-      "groups": [],
+      "groups": [
+        "/sonnet-users"
+      ],
       "id": "f7cc9fcd-2cbc-460c-a5e8-0903711f950e",
       "lastName": "user",
       "notBefore": 0,
@@ -2626,6 +2668,33 @@
       "requiredActions": [],
       "totp": false,
       "username": "user"
+    },
+    {
+      "credentials": [
+        {
+          "temporary": false,
+          "type": "password",
+          "value": "admin"
+        }
+      ],
+      "disableableCredentialTypes": [],
+      "email": "admin@user.com",
+      "emailVerified": false,
+      "enabled": true,
+      "firstName": "Admin",
+      "groups": [
+        "/sonnet-admins",
+        "/sonnet-users"
+      ],
+      "id": "a1b2c3d4-e5f6-4789-abcd-ef0123456789",
+      "lastName": "User",
+      "notBefore": 0,
+      "realmRoles": [
+        "default-roles-dev"
+      ],
+      "requiredActions": [],
+      "totp": false,
+      "username": "admin"
     }
   ],
   "verifiableCredentialsEnabled": false,
