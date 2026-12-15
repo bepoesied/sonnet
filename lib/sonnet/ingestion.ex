@@ -5,6 +5,33 @@ defmodule Sonnet.Ingestion do
 
   @staging_prefix "staging"
 
+  @doc """
+  Returns an empty metadata map for upload forms.
+  """
+  def default_metadata do
+    %{"title" => "", "author" => "", "narrator" => "", "description" => ""}
+  end
+
+  @doc """
+  Parses a newline-separated list of S3 object keys into trimmed, non-empty, unique keys.
+  """
+  def parse_bulk_keys(keys_string) when is_binary(keys_string) do
+    keys_string
+    |> String.split(["\r\n", "\n", "\r"], trim: true)
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.uniq()
+  end
+
+  def parse_bulk_keys(_), do: []
+
+  @doc """
+  Sorts upload entries using the same natural filename ordering used by `MultiIngester`.
+  """
+  def sort_entries_by_filename(entries) when is_list(entries) do
+    Enum.sort_by(entries, &Sonnet.Media.natural_sort_key(&1.client_name))
+  end
+
   def presign_upload(entry, socket) do
     key = Path.join([@staging_prefix, Ecto.UUID.generate()])
     url = Sonnet.Storage.presigned_put_url(key, 3600, [{"Content-Type", entry.client_type}])
