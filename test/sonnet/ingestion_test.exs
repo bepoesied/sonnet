@@ -29,6 +29,34 @@ defmodule Sonnet.IngestionTest do
     end
   end
 
+  describe "parse_bulk_keys/1" do
+    test "splits newlines, trims whitespace, removes blanks, and deduplicates preserving order" do
+      input = "  incoming/b.m4b \r\n\nincoming/a.m4b\nincoming/b.m4b\r  \n"
+      assert Ingestion.parse_bulk_keys(input) == ["incoming/b.m4b", "incoming/a.m4b"]
+    end
+
+    test "returns empty list for blank or non-binary input" do
+      assert Ingestion.parse_bulk_keys("   \n\t ") == []
+      assert Ingestion.parse_bulk_keys(nil) == []
+    end
+  end
+
+  describe "sort_entries_by_filename/1" do
+    test "sorts entries naturally by client_name" do
+      entries = [
+        %{client_name: "Chapter 10.mp3"},
+        %{client_name: "Chapter 2.mp3"},
+        %{client_name: "Chapter 1.mp3"}
+      ]
+
+      assert Enum.map(Ingestion.sort_entries_by_filename(entries), & &1.client_name) == [
+               "Chapter 1.mp3",
+               "Chapter 2.mp3",
+               "Chapter 10.mp3"
+             ]
+    end
+  end
+
   describe "presign_upload/2" do
     test "generates keys under the staging/ prefix" do
       {:ok, meta, :socket} =

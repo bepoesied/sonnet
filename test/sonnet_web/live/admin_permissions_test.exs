@@ -79,8 +79,9 @@ defmodule SonnetWeb.AdminPermissionsTest do
       assert has_element?(view, "#edit-book-#{book.id}")
       assert has_element?(view, "#delete-book-#{book.id}")
 
-      {:ok, _ingest_view, _html} = live(conn, ~p"/ingest")
-      {:ok, _multi_view, _html} = live(conn, ~p"/multi-ingest")
+      {:ok, _single_view, _html} = live(conn, ~p"/upload")
+      {:ok, _multi_view, _html} = live(conn, ~p"/upload/chapters")
+      {:ok, _bulk_view, _html} = live(conn, ~p"/upload/s3")
 
       guarded_conn =
         conn
@@ -127,13 +128,14 @@ defmodule SonnetWeb.AdminPermissionsTest do
       render_hook(view, "delete_book", %{"id" => to_string(book.id)})
       assert Library.get_book(book.id) != nil
 
-      for path <- [~p"/ingest", ~p"/multi-ingest", ~p"/oban"] do
+      for path <- [~p"/upload", ~p"/upload/chapters", ~p"/upload/s3", ~p"/oban"] do
         resp_conn = get(conn, path)
         assert redirected_to(resp_conn) == ~p"/library"
       end
 
-      assert {:error, {:redirect, %{to: "/library"}}} = live(conn, ~p"/ingest")
-      assert {:error, {:redirect, %{to: "/library"}}} = live(conn, ~p"/multi-ingest")
+      assert {:error, {:redirect, %{to: "/library"}}} = live(conn, ~p"/upload")
+      assert {:error, {:redirect, %{to: "/library"}}} = live(conn, ~p"/upload/chapters")
+      assert {:error, {:redirect, %{to: "/library"}}} = live(conn, ~p"/upload/s3")
 
       guarded_conn =
         conn
@@ -180,8 +182,9 @@ defmodule SonnetWeb.AdminPermissionsTest do
 
       assert Library.get_book(book.id) == nil
 
-      {:ok, _ingest_view, _html} = live(conn, ~p"/ingest")
-      {:ok, _multi_view, _html} = live(conn, ~p"/multi-ingest")
+      {:ok, _single_view, _html} = live(conn, ~p"/upload")
+      {:ok, _multi_view, _html} = live(conn, ~p"/upload/chapters")
+      {:ok, _bulk_view, _html} = live(conn, ~p"/upload/s3")
 
       guarded_conn =
         conn

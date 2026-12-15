@@ -81,8 +81,9 @@ defmodule SonnetWeb.Router do
         {SonnetWeb.UserAuth, :require_authenticated},
         {SonnetWeb.UserAuth, :require_admin}
       ] do
-      live "/ingest", BookLive.Ingest, :ingest
-      live "/multi-ingest", BookLive.MultiIngest, :ingest
+      live "/upload", UploadLive, :single
+      live "/upload/chapters", UploadLive, :multi
+      live "/upload/s3", UploadLive, :bulk
     end
 
     oban_dashboard("/oban",

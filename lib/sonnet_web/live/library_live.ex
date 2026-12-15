@@ -64,7 +64,7 @@ defmodule SonnetWeb.LibraryLive do
           <.link
             :if={@can_manage_library}
             id="upload-book-link"
-            navigate={~p"/ingest"}
+            navigate={~p"/upload"}
             class="btn btn-primary btn-circle shadow-md hover:scale-110 transition-transform"
             title="Upload Book"
           >
