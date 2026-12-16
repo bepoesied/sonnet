@@ -6,6 +6,7 @@
     "phoenix": "../deps/phoenix",
     "phoenix_html": "../deps/phoenix_html",
     "phoenix_live_view": "../deps/phoenix_live_view",
+    "sortablejs": "^1.15.7",
     "topbar": "^3.0.1",
     "workbox-cacheable-response": "^7.4.1",
     "workbox-core": "^7.4.1",

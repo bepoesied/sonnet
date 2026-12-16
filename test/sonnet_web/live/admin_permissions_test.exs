@@ -118,17 +118,23 @@ defmodule SonnetWeb.AdminPermissionsTest do
       refute has_element?(view, "#edit-book-#{book.id}")
       refute has_element?(view, "#delete-book-#{book.id}")
 
-      assert {:error, {:live_redirect, %{to: "/library", flash: %{"error" => _}}}} =
+      assert {:error, {:redirect, %{to: "/library"}}} =
                live(conn, ~p"/library/books/#{book.id}/edit")
 
-      render_patch(view, ~p"/library/books/#{book.id}/edit")
-      refute has_element?(view, "#edit-book-modal")
-      assert_patched(view, ~p"/library")
+      assert {:error, {:redirect, %{to: "/library"}}} =
+               live(conn, ~p"/library/collections/new")
 
       render_hook(view, "delete_book", %{"id" => to_string(book.id)})
       assert Library.get_book(book.id) != nil
 
-      for path <- [~p"/upload", ~p"/upload/chapters", ~p"/upload/s3", ~p"/oban"] do
+      for path <- [
+            ~p"/library/books/#{book.id}/edit",
+            ~p"/library/collections/new",
+            ~p"/upload",
+            ~p"/upload/chapters",
+            ~p"/upload/s3",
+            ~p"/oban"
+          ] do
         resp_conn = get(conn, path)
         assert redirected_to(resp_conn) == ~p"/library"
       end
@@ -167,13 +173,13 @@ defmodule SonnetWeb.AdminPermissionsTest do
       assert has_element?(view, "#delete-book-#{book.id}")
 
       {:ok, edit_view, _html} = live(conn, ~p"/library/books/#{book.id}/edit")
-      assert has_element?(edit_view, "#edit-book-modal")
+      assert has_element?(edit_view, "#edit-book-form")
 
       edit_view
       |> form("#edit-book-form", book: %{title: "Dune Messiah"})
       |> render_submit()
 
-      assert_patched(edit_view, ~p"/library")
+      assert_redirect(edit_view, ~p"/library")
       assert Library.get_book(book.id).title == "Dune Messiah"
 
       view

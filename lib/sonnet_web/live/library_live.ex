@@ -1,178 +1,218 @@
 defmodule SonnetWeb.LibraryLive do
   use SonnetWeb, :live_view
+
   alias Sonnet.Accounts.Scope
   alias Sonnet.Library
+
+  @management_events ~w(
+    delete_book
+    delete_collection
+  )
+
+  @sort_options [
+    {"A → Z", "alpha_asc"},
+    {"Z → A", "alpha_desc"},
+    {"Author", "author"},
+    {"Recently Added", "recent_added"},
+    {"Recently Played", "recent_played"}
+  ]
 
   @impl true
   def mount(_params, _session, socket) do
     if connected?(socket), do: Library.subscribe()
-    user_id = socket.assigns.current_scope.user.id
 
     socket =
       socket
       |> assign(:can_manage_library, Scope.can_manage_library?(socket.assigns.current_scope))
       |> assign(:search, "")
       |> assign(:search_form, to_form(%{"term" => ""}))
-      |> stream(:books, Library.list_books(user_id))
-      |> attach_hook(:authorize_library_management, :handle_params, &authorize_params/3)
+      |> assign(:sort, :alpha_asc)
+      |> assign(:sort_form, to_form(%{"sort" => "alpha_asc"}))
+      |> assign(:page_title, "Library")
+      |> assign(:sort_options, @sort_options)
+      |> reload_shelf()
       |> attach_hook(:authorize_library_management, :handle_event, &authorize_event/3)
 
     {:ok, socket}
   end
 
   @impl true
-  def handle_params(params, _url, socket) do
-    {:noreply, apply_action(socket, socket.assigns.live_action, params)}
-  end
-
-  defp apply_action(socket, :edit, %{"id" => id}) do
-    with {:ok, book_id} <- parse_id(id),
-         book when not is_nil(book) <- Library.get_book(book_id) do
-      socket
-      |> allow_upload(:cover,
-        accept: ~w(.jpg .jpeg .png .webp .gif .bmp),
-        max_entries: 1,
-        max_file_size: 10_000_000,
-        auto_upload: true
-      )
-      |> assign(:page_title, "Edit Book")
-      |> assign(:editing_book, book)
-      |> assign(:edit_form, to_form(Sonnet.Library.Book.changeset(book, %{})))
-    else
-      _ ->
-        socket
-        |> put_flash(:error, "Book not found")
-        |> push_patch(to: ~p"/library")
-        |> apply_action(:index, %{})
-    end
-  end
-
-  defp apply_action(socket, :index, _params) do
-    socket
-    |> assign(:page_title, "Library")
-    |> assign(:editing_book, nil)
-    |> assign(:edit_form, nil)
-  end
-
-  @impl true
   def render(assigns) do
     ~H"""
     <Layouts.app flash={@flash} current_scope={@current_scope}>
-      <div class="container mx-auto pb-4">
-        <div class="flex items-center gap-6 px-2 py-12">
-          <h1 class="text-4xl font-bold tracking-tight">Library</h1>
-          <.link
-            :if={@can_manage_library}
-            id="upload-book-link"
-            navigate={~p"/upload"}
-            class="btn btn-primary btn-circle shadow-md hover:scale-110 transition-transform"
-            title="Upload Book"
-          >
-            <.icon name="hero-plus" class="size-6" />
-          </.link>
-        </div>
+      <div class="container mx-auto pb-16">
+        <div class="flex flex-wrap items-center justify-between gap-4 px-2 pt-8 pb-6">
+          <div class="flex items-center gap-4">
+            <h1 class="text-4xl font-bold tracking-tight">Library</h1>
 
-        <.form
-          for={@search_form}
-          id="library-search-form"
-          phx-change="search"
-          phx-submit="search"
-          class="px-2 mb-6"
-        >
-          <label class="input w-full max-w-md">
-            <.icon name="hero-magnifying-glass" class="size-4 opacity-50 shrink-0" />
-            <input
-              id="library-search-input"
-              type="search"
-              placeholder="Search by title or author..."
-              value={@search_form[:term].value}
-              phx-debounce="300"
-              name={@search_form[:term].name}
-              class="grow"
-            />
-          </label>
-        </.form>
-
-        <div
-          id="books"
-          phx-update="stream"
-          class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4 sm:gap-8 px-2"
-        >
-          <.book_card
-            :for={{id, book} <- @streams.books}
-            id={id}
-            book={book}
-            can_manage={@can_manage_library}
-          />
-        </div>
-      </div>
-
-      <.modal
-        :if={@live_action == :edit && @can_manage_library && @edit_form}
-        id="edit-book-modal"
-        show
-        on_cancel={JS.patch(~p"/library")}
-      >
-        <:title>Edit Book</:title>
-        <.form
-          for={@edit_form}
-          id="edit-book-form"
-          phx-change="validate_edit"
-          phx-submit="save_edit"
-        >
-          <div class="space-y-4">
-            <.input field={@edit_form[:title]} type="text" label="Title" required />
-            <.input field={@edit_form[:author]} type="text" label="Author" />
-            <.input field={@edit_form[:narrator]} type="text" label="Narrator" />
-            <.input field={@edit_form[:description]} type="textarea" label="Description" rows="3" />
-
-            <div class="fieldset mb-2" phx-drop-target={@uploads.cover.ref}>
-              <label for={@uploads.cover.ref}>
-                <span class="label mb-1">Cover Image</span>
-                <.live_file_input
-                  upload={@uploads.cover}
-                  class="file-input w-full"
-                />
-              </label>
-
+            <div :if={@can_manage_library} class="dropdown">
               <div
-                :for={entry <- @uploads.cover.entries}
-                :if={entry.progress > 0}
-                class="mt-2"
+                tabindex="0"
+                role="button"
+                id="library-add-menu-btn"
+                class="btn btn-primary btn-circle shadow-md hover:scale-105 transition-transform"
+                title="Add to Library"
+                aria-label="Add to Library"
               >
-                <progress class="progress progress-primary w-full" value={entry.progress} max="100">
-                  {entry.progress}%
-                </progress>
+                <.icon name="hero-plus" class="size-6" />
               </div>
+              <ul
+                tabindex="0"
+                class="dropdown-content menu bg-base-100 rounded-box z-30 mt-2 w-52 p-2 shadow-xl border border-base-content/10"
+              >
+                <li>
+                  <.link id="upload-book-link" navigate={~p"/upload"}>
+                    <.icon name="hero-arrow-up-tray" class="size-4" /> Upload Book
+                  </.link>
+                </li>
+                <li>
+                  <.link id="new-collection-menu-btn" navigate={~p"/library/collections/new"}>
+                    <.icon name="hero-squares-2x2" class="size-4" /> New Collection
+                  </.link>
+                </li>
+              </ul>
             </div>
           </div>
 
-          <div class="modal-action">
-            <.button type="submit" phx-disable-with="Saving...">Save Changes</.button>
+          <div class="flex flex-wrap items-center gap-3 w-full sm:w-auto">
+            <.form
+              for={@search_form}
+              id="library-search-form"
+              phx-change="search"
+              phx-submit="search"
+              class="flex-1 sm:w-64"
+            >
+              <label class="input w-full">
+                <.icon name="hero-magnifying-glass" class="size-4 opacity-50 shrink-0" />
+                <input
+                  id="library-search-input"
+                  type="search"
+                  placeholder="Search library..."
+                  value={@search_form[:term].value}
+                  phx-debounce="250"
+                  name={@search_form[:term].name}
+                  class="grow"
+                />
+              </label>
+            </.form>
+
+            <.form
+              :if={@search == ""}
+              for={@sort_form}
+              id="library-sort-form"
+              phx-change="sort"
+            >
+              <select
+                id="library-sort-select"
+                name="sort"
+                aria-label="Sort library"
+                class="select select-bordered"
+              >
+                <option
+                  :for={{label, value} <- @sort_options}
+                  value={value}
+                  selected={@sort_form[:sort].value == value}
+                >
+                  {label}
+                </option>
+              </select>
+            </.form>
           </div>
-        </.form>
-      </.modal>
+        </div>
+
+        <.continue_listening_strip :if={@search == ""} books={@continue_listening} />
+
+        <div :if={@search != "" || @continue_listening != []} class="px-2 mb-3">
+          <h2 class="text-xs font-bold uppercase tracking-wider opacity-60">
+            <%= if @search != "" do %>
+              Search Results ({length(@shelf_items)})
+            <% else %>
+              All Items
+            <% end %>
+          </h2>
+        </div>
+
+        <div
+          :if={@shelf_items == []}
+          id="library-empty-state"
+          class="mx-2 flex flex-col items-center justify-center py-20 text-center gap-3 bg-base-200/50 rounded-2xl"
+        >
+          <.icon name="hero-book-open" class="size-12 opacity-40" />
+          <p class="font-medium opacity-70">
+            {if @search != "", do: "No matching items found", else: "Your library is empty"}
+          </p>
+          <.link
+            :if={@search == "" && @can_manage_library}
+            navigate={~p"/upload"}
+            class="btn btn-primary btn-sm mt-1"
+          >
+            Upload your first book
+          </.link>
+        </div>
+
+        <div
+          :if={@shelf_items != []}
+          id="library-shelf"
+          class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-x-4 gap-y-6 sm:gap-x-6 sm:gap-y-8 px-2"
+        >
+          <%= for item <- @shelf_items do %>
+            <%= case item do %>
+              <% {:collection, collection} -> %>
+                <.collection_card
+                  id={"shelf-collection-#{collection.id}"}
+                  collection={collection}
+                  can_manage={@can_manage_library}
+                />
+              <% {:book, book} -> %>
+                <.book_card
+                  id={"shelf-book-#{book.id}"}
+                  book={book}
+                  can_manage={@can_manage_library}
+                />
+            <% end %>
+          <% end %>
+        </div>
+      </div>
     </Layouts.app>
     """
   end
 
   @impl true
   def handle_event("search", %{"term" => term}, socket) do
-    user_id = socket.assigns.current_scope.user.id
     term = String.trim(term)
-
-    books =
-      if term == "",
-        do: Library.list_books(user_id),
-        else: Library.search_books(user_id, term)
 
     socket =
       socket
       |> assign(:search, term)
       |> assign(:search_form, to_form(%{"term" => term}))
-      |> stream(:books, books, reset: true)
+      |> reload_shelf()
 
     {:noreply, socket}
+  end
+
+  @impl true
+  def handle_event("sort", %{"sort" => sort_str}, socket) do
+    sort_atom = parse_sort(sort_str)
+
+    socket =
+      socket
+      |> assign(:sort, sort_atom)
+      |> assign(:sort_form, to_form(%{"sort" => Atom.to_string(sort_atom)}))
+      |> reload_shelf()
+
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_event("remove_continue", %{"id" => id}, socket) do
+    user_id = socket.assigns.current_scope.user.id
+
+    with {:ok, book_id} <- parse_id(id) do
+      :ok = Library.clear_listen_progress(user_id, book_id)
+      {:noreply, reload_shelf(socket)}
+    else
+      _ -> {:noreply, socket}
+    end
   end
 
   @impl true
@@ -182,10 +222,8 @@ defmodule SonnetWeb.LibraryLive do
     with {:ok, book_id} <- parse_id(id),
          book when not is_nil(book) <- Library.get_book(book_id),
          {:ok, chapter_id} <- progress_or_first_chapter_id(user_id, book),
-         {:ok, _progress} <- Library.mark_book_complete(user_id, book_id, chapter_id),
-         updated_book when not is_nil(updated_book) <-
-           Library.get_book_with_status(book_id, user_id) do
-      {:noreply, stream_insert(socket, :books, updated_book)}
+         {:ok, _progress} <- Library.mark_book_complete(user_id, book_id, chapter_id) do
+      {:noreply, reload_shelf(socket)}
     else
       {:error, :no_chapters} -> {:noreply, put_flash(socket, :error, "Book has no chapters")}
       _ -> {:noreply, put_flash(socket, :error, "Could not mark book complete")}
@@ -198,12 +236,34 @@ defmodule SonnetWeb.LibraryLive do
 
     with {:ok, book_id} <- parse_id(id),
          book when not is_nil(book) <- Library.get_book(book_id),
-         {:ok, _progress} <- Library.mark_book_incomplete(user_id, book.id),
-         updated_book when not is_nil(updated_book) <-
-           Library.get_book_with_status(book_id, user_id) do
-      {:noreply, stream_insert(socket, :books, updated_book)}
+         {:ok, _progress} <- Library.mark_book_incomplete(user_id, book.id) do
+      {:noreply, reload_shelf(socket)}
     else
       _ -> {:noreply, put_flash(socket, :error, "Could not mark book incomplete")}
+    end
+  end
+
+  @impl true
+  def handle_event("mark_collection_complete", %{"id" => id}, socket) do
+    user_id = socket.assigns.current_scope.user.id
+
+    with {:ok, collection_id} <- parse_id(id) do
+      :ok = Library.mark_collection_complete(user_id, collection_id)
+      {:noreply, reload_shelf(socket)}
+    else
+      _ -> {:noreply, put_flash(socket, :error, "Could not mark collection complete")}
+    end
+  end
+
+  @impl true
+  def handle_event("mark_collection_incomplete", %{"id" => id}, socket) do
+    user_id = socket.assigns.current_scope.user.id
+
+    with {:ok, collection_id} <- parse_id(id) do
+      :ok = Library.mark_collection_incomplete(user_id, collection_id)
+      {:noreply, reload_shelf(socket)}
+    else
+      _ -> {:noreply, put_flash(socket, :error, "Could not mark collection incomplete")}
     end
   end
 
@@ -211,77 +271,29 @@ defmodule SonnetWeb.LibraryLive do
   def handle_event("delete_book", %{"id" => id}, socket) do
     with {:ok, book_id} <- parse_id(id),
          {:ok, _book} <- Library.delete_book(book_id) do
-      socket =
-        socket
-        |> put_flash(:info, "Book deleted successfully")
-        |> stream_delete(:books, %{id: book_id})
-
-      {:noreply, socket}
+      {:noreply,
+       socket
+       |> put_flash(:info, "Book deleted successfully")
+       |> reload_shelf()}
     else
       _ -> {:noreply, put_flash(socket, :error, "Failed to delete book")}
     end
   end
 
   @impl true
-  def handle_event("validate_edit", %{"book" => book_params}, socket) do
-    changeset =
-      socket.assigns.editing_book
-      |> Sonnet.Library.Book.changeset(book_params)
-      |> Map.put(:action, :validate)
-
-    {:noreply, assign(socket, :edit_form, to_form(changeset))}
-  end
-
-  @impl true
-  def handle_event("save_edit", %{"book" => book_params}, socket) do
-    book = socket.assigns.editing_book
-
-    cover_s3_key =
-      consume_uploaded_entries(socket, :cover, fn %{path: path}, entry ->
-        cover_s3_key = Sonnet.Media.process_cover_upload(path, entry.client_name)
-        {:ok, cover_s3_key}
-      end)
-      |> case do
-        [key] -> key
-        [] -> nil
-      end
-
-    book_params =
-      if cover_s3_key do
-        Map.put(book_params, "cover_s3_key", cover_s3_key)
-      else
-        book_params
-      end
-
-    case Library.update_book(book.id, book_params) do
-      {:ok, _updated_book} ->
-        socket =
-          socket
-          |> put_flash(:info, "Book updated successfully")
-          |> push_patch(to: ~p"/library")
-
-        {:noreply, socket}
-
-      {:error, changeset} ->
-        {:noreply, assign(socket, :edit_form, to_form(changeset))}
-    end
-  end
-
-  defp authorize_params(_params, _uri, %{assigns: %{live_action: :edit}} = socket) do
-    if Scope.can_manage_library?(socket.assigns.current_scope) do
-      {:cont, socket}
-    else
-      {:halt,
+  def handle_event("delete_collection", %{"id" => id}, socket) do
+    with {:ok, collection_id} <- parse_id(id),
+         {:ok, nil} <- Library.delete_collection(collection_id) do
+      {:noreply,
        socket
-       |> put_flash(:error, "You do not have permission to edit books")
-       |> push_patch(to: ~p"/library")}
+       |> put_flash(:info, "Collection deleted")
+       |> reload_shelf()}
+    else
+      _ -> {:noreply, put_flash(socket, :error, "Could not delete collection")}
     end
   end
 
-  defp authorize_params(_params, _uri, socket), do: {:cont, socket}
-
-  defp authorize_event(event, _params, socket)
-       when event in ["delete_book", "validate_edit", "save_edit"] do
+  defp authorize_event(event, _params, socket) when event in @management_events do
     if Scope.can_manage_library?(socket.assigns.current_scope) do
       {:cont, socket}
     else
@@ -293,15 +305,29 @@ defmodule SonnetWeb.LibraryLive do
 
   @impl true
   def handle_info(:books_updated, socket) do
-    user_id = socket.assigns.current_scope.user.id
-
-    books =
-      if socket.assigns.search == "",
-        do: Library.list_books(user_id),
-        else: Library.search_books(user_id, socket.assigns.search)
-
-    {:noreply, stream(socket, :books, books, reset: true)}
+    {:noreply, reload_shelf(socket)}
   end
+
+  defp reload_shelf(socket) do
+    user_id = socket.assigns.current_scope.user.id
+    term = socket.assigns.search
+
+    shelf_items =
+      if term == "",
+        do: Library.list_shelf_items(user_id, socket.assigns.sort),
+        else: Library.search_shelf_items(user_id, term)
+
+    socket
+    |> assign(:continue_listening, Library.list_continue_listening(user_id))
+    |> assign(:shelf_items, shelf_items)
+  end
+
+  defp parse_sort("alpha_asc"), do: :alpha_asc
+  defp parse_sort("alpha_desc"), do: :alpha_desc
+  defp parse_sort("author"), do: :author
+  defp parse_sort("recent_added"), do: :recent_added
+  defp parse_sort("recent_played"), do: :recent_played
+  defp parse_sort(_), do: :alpha_asc
 
   defp progress_or_first_chapter_id(user_id, book) do
     case Library.get_listen_progress(user_id, book.id) do

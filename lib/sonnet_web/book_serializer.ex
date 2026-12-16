@@ -1,15 +1,25 @@
 defmodule SonnetWeb.BookSerializer do
   alias Sonnet.Library
+  alias Sonnet.Library.Collection
+  alias Sonnet.Library.CollectionItem
 
   def api_summary(book, opts \\ []) do
     %{
       id: book.id,
       title: book.title,
+      subtitle: book.subtitle,
       author: book.author,
       narrator: book.narrator,
       description: book.description,
+      published_year: book.published_year,
+      publisher: book.publisher,
+      asin: book.asin,
+      isbn: book.isbn,
+      language: book.language,
+      genres: book.genres || [],
       cover_url: cover_url(book, opts),
-      is_completed: book.is_completed
+      is_completed: book.is_completed,
+      collections: book_collections_summary(book)
     }
   end
 
@@ -25,6 +35,39 @@ defmodule SonnetWeb.BookSerializer do
     |> api_summary(opts)
     |> Map.put(:chapters, Enum.map(book.chapters, &player_chapter(&1, opts)))
     |> Map.put(:progress, player_progress(progress))
+  end
+
+  def collection_summary(%Collection{} = collection, opts \\ []) do
+    preview_urls =
+      (collection.preview_cover_s3_keys || [])
+      |> Enum.map(&url_for(&1, opts))
+
+    %{
+      id: collection.id,
+      name: collection.name,
+      description: collection.description,
+      cover_url: optional_url(Collection.effective_cover_s3_key(collection), opts),
+      preview_cover_urls: preview_urls,
+      item_count: collection.item_count,
+      book_count: collection.book_count,
+      completed_count: collection.completed_count,
+      is_completed: collection.is_completed
+    }
+  end
+
+  def collection_detail(%Collection{} = collection, opts \\ []) do
+    items =
+      case collection.collection_items do
+        list when is_list(list) ->
+          Enum.map(list, &collection_item(&1, opts))
+
+        _ ->
+          []
+      end
+
+    collection
+    |> collection_summary(opts)
+    |> Map.put(:items, items)
   end
 
   def progress(nil) do
@@ -44,6 +87,47 @@ defmodule SonnetWeb.BookSerializer do
       is_completed: progress.is_completed
     }
   end
+
+  defp collection_item(%CollectionItem{child_collection: %Collection{} = child} = item, opts) do
+    %{
+      id: item.id,
+      type: "collection",
+      position: item.position,
+      sequence: item.sequence,
+      sort_order: item.sort_order,
+      collection: collection_summary(child, opts)
+    }
+  end
+
+  defp collection_item(%CollectionItem{book: book} = item, opts) when not is_nil(book) do
+    %{
+      id: item.id,
+      type: "book",
+      position: item.position,
+      sequence: item.sequence,
+      sort_order: item.sort_order,
+      book: api_summary(book, opts)
+    }
+  end
+
+  defp book_collections_summary(%{collection_items: entries}) when is_list(entries) do
+    Enum.flat_map(entries, fn
+      %CollectionItem{collection: %Collection{} = col} = ci ->
+        [
+          %{
+            id: col.id,
+            name: col.name,
+            sequence: ci.sequence,
+            sort_order: ci.sort_order
+          }
+        ]
+
+      _ ->
+        []
+    end)
+  end
+
+  defp book_collections_summary(_), do: []
 
   defp api_chapter(chapter) do
     %{
@@ -75,6 +159,9 @@ defmodule SonnetWeb.BookSerializer do
 
   defp cover_url(%{cover_s3_key: nil}, _opts), do: nil
   defp cover_url(book, opts), do: url_for(book.cover_s3_key, opts)
+
+  defp optional_url(nil, _opts), do: nil
+  defp optional_url(s3_key, opts), do: url_for(s3_key, opts)
 
   defp url_for(s3_key, opts) do
     url_fun = Keyword.get(opts, :url_fun, &Library.presigned_url/1)

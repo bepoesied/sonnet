@@ -23,11 +23,33 @@ import "phoenix_html";
 import { Socket } from "phoenix";
 import { LiveSocket } from "phoenix_live_view";
 import { hooks as colocatedHooks } from "phoenix-colocated/sonnet";
+import Sortable from "sortablejs";
 import topbar from "topbar";
 import Uploaders from "./uploaders";
 import { clearServiceWorkerCache } from "./player-cache";
 import "./player";
 import "./theme";
+
+const SortableList = {
+  mounted() {
+    this.sortable = new Sortable(this.el, {
+      animation: 150,
+      ghostClass: "opacity-40",
+      filter: "input, textarea, select, button, a",
+      preventOnFilter: false,
+      onEnd: () => {
+        const ids = Array.from(
+          this.el.querySelectorAll(":scope > [data-sortable-id]"),
+        ).map((el) => el.dataset.sortableId);
+        this.pushEvent("reorder_items", { ids });
+      },
+    });
+  },
+
+  destroyed() {
+    this.sortable?.destroy();
+  },
+};
 
 const csrfToken = document
   .querySelector("meta[name='csrf-token']")
@@ -35,7 +57,7 @@ const csrfToken = document
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
   params: { _csrf_token: csrfToken },
-  hooks: colocatedHooks,
+  hooks: { ...colocatedHooks, SortableList },
   uploaders: Uploaders,
 });
 
