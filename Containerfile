@@ -2,7 +2,7 @@
 ARG BUILDER_IMAGE="docker.io/hexpm/elixir:1.20.5-erlang-29.2-debian-trixie-20261123-slim"
 ARG NODE_BUILDER_IMAGE="ghcr.io/pnpm/pnpm:12.23.0@sha256:349c846c6c9dab76b2f6fbf4b2df14d5a8c9b2a0fce92fc7e5c2eec3f437e801"
 ARG RUNNER_IMAGE="docker.io/debian:trixie-20261123-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0"
-ARG NODE_VERSION=24.22.2
+ARG NODE_VERSION=24.24.0
 
 FROM ${NODE_BUILDER_IMAGE} AS node-builder
 ARG NODE_VERSION
