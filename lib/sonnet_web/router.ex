@@ -72,6 +72,7 @@ defmodule SonnetWeb.Router do
         {SonnetWeb.UserAuth, :require_admin}
       ] do
       live "/library/books/:id/edit", BookLive.Edit, :edit
+      live "/library/books/:id/match", BookLive.Match, :match
       live "/library/collections/new", CollectionLive.Form, :new
       live "/library/collections/:id/edit", CollectionLive.Form, :edit
       live "/upload", UploadLive, :single

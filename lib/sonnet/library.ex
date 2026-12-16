@@ -34,6 +34,7 @@ defmodule Sonnet.Library do
   defdelegate get_book!(id), to: Books
   defdelegate get_book(id), to: Books
   defdelegate update_book(id, attrs), to: Books
+  defdelegate apply_book_metadata(id, attrs, series \\ nil), to: Books
   defdelegate delete_book(id), to: Books
 
   # Listening Progress & Completion
@@ -70,6 +71,7 @@ defmodule Sonnet.Library do
     to: Collections
 
   defdelegate add_book_to_collection(collection_id, book_id, opts \\ []), to: Collections
+
   defdelegate update_collection_item(item_id, attrs), to: Collections
   defdelegate remove_collection_item(item_id), to: Collections
   defdelegate reorder_collection_items(collection_id, ordered_item_ids), to: Collections

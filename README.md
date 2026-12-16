@@ -80,6 +80,11 @@ fallbacks.
 - `SONNET_S3_PORT`: (Optional) The S3 port (default: `443`).
 - `SONNET_S3_PREFIX`: (Optional) A prefix for stored objects.
 
+#### Metadata Lookup
+
+- `SONNET_AUDIOBOOKDB_API_KEY`: (Optional) API key for
+  [AudiobookDB](https://audiobookdb.org) used by the admin Match Metadata page.
+
 ### Running the Application
 
 You can pull and run the image from [quay.io](https://quay.io/drangon/sonnet).
@@ -144,3 +149,6 @@ There are 2 debug consoles available:
 
 To login to the app use `user` `user`. To configure keylcoak use `admin` `admin`
 if the default config does not meet your needs.
+
+To enable AudiobookDB metadata lookup locally, store an API key in SecretSpec:
+`secretspec set SONNET_AUDIOBOOKDB_API_KEY --profile development`.

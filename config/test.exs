@@ -13,6 +13,19 @@ config :sonnet, Sonnet.OIDC,
 
 config :sonnet, :ingest_bucket, "sonnet-test"
 
+config :sonnet, Sonnet.Metadata,
+  api_key: "test-audiobookdb-key",
+  req_opts: [
+    plug: {Req.Test, Sonnet.Metadata},
+    ssrf_check: [
+      resolver: fn
+        ~c"localhost", :inet, _timeout -> {:ok, [{127, 0, 0, 1}]}
+        _host, :inet, _timeout -> {:ok, [{93, 184, 216, 34}]}
+        _host, :inet6, _timeout -> {:error, :nxdomain}
+      end
+    ]
+  ]
+
 config :ex_aws,
   access_key_id: "test-access-key",
   secret_access_key: "test-secret-key",

@@ -122,6 +122,9 @@ defmodule SonnetWeb.AdminPermissionsTest do
                live(conn, ~p"/library/books/#{book.id}/edit")
 
       assert {:error, {:redirect, %{to: "/library"}}} =
+               live(conn, ~p"/library/books/#{book.id}/match")
+
+      assert {:error, {:redirect, %{to: "/library"}}} =
                live(conn, ~p"/library/collections/new")
 
       render_hook(view, "delete_book", %{"id" => to_string(book.id)})
@@ -129,6 +132,7 @@ defmodule SonnetWeb.AdminPermissionsTest do
 
       for path <- [
             ~p"/library/books/#{book.id}/edit",
+            ~p"/library/books/#{book.id}/match",
             ~p"/library/collections/new",
             ~p"/upload",
             ~p"/upload/chapters",
@@ -174,6 +178,9 @@ defmodule SonnetWeb.AdminPermissionsTest do
 
       {:ok, edit_view, _html} = live(conn, ~p"/library/books/#{book.id}/edit")
       assert has_element?(edit_view, "#edit-book-form")
+
+      {:ok, match_view, _html} = live(conn, ~p"/library/books/#{book.id}/match")
+      assert has_element?(match_view, "#metadata-search-form")
 
       edit_view
       |> form("#edit-book-form", book: %{title: "Dune Messiah"})

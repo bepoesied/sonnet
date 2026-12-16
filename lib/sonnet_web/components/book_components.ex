@@ -6,6 +6,59 @@ defmodule SonnetWeb.BookComponents do
   alias Sonnet.Library.Collection
 
   @doc """
+  Renders a square cover thumbnail with an icon fallback when no cover is present.
+  """
+  attr :src, :string, default: nil
+  attr :alt, :string, default: ""
+  attr :class, :string, default: "w-12 h-12"
+  attr :icon_class, :string, default: "size-5 opacity-50"
+  attr :external, :boolean, default: false
+
+  def cover_thumb(assigns) do
+    ~H"""
+    <span class={["block shrink-0 rounded-lg overflow-hidden bg-neutral relative", @class]}>
+      <img
+        :if={@src}
+        src={@src}
+        alt={@alt}
+        class="size-full object-cover"
+        crossorigin={unless @external, do: "anonymous"}
+        referrerpolicy={if @external, do: "no-referrer"}
+        loading={if @external, do: "lazy"}
+      />
+      <span
+        :if={!@src}
+        class="size-full flex items-center justify-center text-neutral-content"
+      >
+        <.icon name="hero-book-open" class={@icon_class} />
+      </span>
+    </span>
+    """
+  end
+
+  @doc """
+  Renders a warning banner when the AudiobookDB API key is not configured.
+  """
+  attr :configured, :boolean, required: true
+
+  def metadata_api_key_alert(assigns) do
+    ~H"""
+    <div
+      :if={!@configured}
+      id="metadata-missing-api-key"
+      role="alert"
+      class="alert alert-warning alert-soft"
+    >
+      <.icon name="hero-key" class="size-5 shrink-0" />
+      <span>
+        Set <code class="font-mono text-xs">SONNET_AUDIOBOOKDB_API_KEY</code>
+        to enable AudiobookDB metadata lookup.
+      </span>
+    </div>
+    """
+  end
+
+  @doc """
   Renders the Continue Listening wrapping grid for in-progress books.
   """
   attr :books, :list, required: true
@@ -26,21 +79,11 @@ defmodule SonnetWeb.BookComponents do
             navigate={~p"/player/#{book.id}"}
             class="flex items-center gap-3 min-w-0 flex-1 focus:outline-none"
           >
-            <div class="w-12 h-12 shrink-0 rounded-lg overflow-hidden bg-neutral relative">
-              <img
-                :if={book.cover_s3_key}
-                src={Library.presigned_url(book.cover_s3_key)}
-                alt={book.title}
-                class="size-full object-cover"
-                crossorigin="anonymous"
-              />
-              <div
-                :if={!book.cover_s3_key}
-                class="size-full flex items-center justify-center text-neutral-content"
-              >
-                <.icon name="hero-book-open" class="size-5" />
-              </div>
-            </div>
+            <.cover_thumb
+              src={Library.presigned_url(book.cover_s3_key)}
+              alt={book.title}
+              icon_class="size-5"
+            />
 
             <div class="min-w-0 flex-1 pr-12">
               <p class="text-sm font-semibold truncate group-hover:text-primary transition-colors">

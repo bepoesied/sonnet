@@ -20,6 +20,13 @@ if System.get_env("PHX_SERVER") do
   config :sonnet, SonnetWeb.Endpoint, server: true
 end
 
+if config_env() != :test do
+  case System.get_env("SONNET_AUDIOBOOKDB_API_KEY", "") |> String.trim() do
+    "" -> :ok
+    api_key -> config :sonnet, Sonnet.Metadata, api_key: api_key
+  end
+end
+
 if config_env() == :prod do
   oidc_env! = fn primary, legacy ->
     System.get_env(primary) || System.get_env(legacy) ||

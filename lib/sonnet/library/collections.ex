@@ -145,6 +145,91 @@ defmodule Sonnet.Library.Collections do
     end
   end
 
+  @doc """
+  Builds an `Ecto.Multi` that finds or creates a collection by `name`, ensures
+  `book_id` is attached with the given `:sequence` / `:sort_order`, populates
+  the collection description if it is currently blank, and re-indexes item
+  positions in sequence order.
+  """
+  def put_book_in_series_multi(name, book_id, opts \\ []) when is_binary(name) do
+    sequence = Keyword.get(opts, :sequence)
+    sort_order = Keyword.get(opts, :sort_order)
+    description = Keyword.get(opts, :description)
+
+    Multi.new()
+    |> Multi.run(:series_collection_found, fn repo, _ ->
+      find_or_create_in_repo(repo, name)
+    end)
+    |> Multi.run(:series_collection, fn repo, %{series_collection_found: col} ->
+      case repo.one(from c in Collection, where: c.id == ^col.id, lock: "FOR UPDATE") do
+        nil ->
+          {:error, :collection_not_found}
+
+        %Collection{} = locked ->
+          if blank?(locked.description) and not blank?(description) do
+            locked
+            |> Collection.changeset(%{description: description})
+            |> repo.update()
+          else
+            {:ok, locked}
+          end
+      end
+    end)
+    |> Multi.run(:series_item_upserted, fn repo, %{series_collection: col} ->
+      item_attrs =
+        %{sequence: sequence}
+        |> then(fn attrs ->
+          if is_number(sort_order), do: Map.put(attrs, :sort_order, sort_order * 1.0), else: attrs
+        end)
+
+      case repo.get_by(CollectionItem, collection_id: col.id, book_id: book_id) do
+        nil ->
+          %CollectionItem{}
+          |> CollectionItem.changeset(
+            Map.merge(item_attrs, %{
+              collection_id: col.id,
+              book_id: book_id,
+              position: next_position(col.id, repo)
+            })
+          )
+          |> repo.insert()
+
+        %CollectionItem{} = existing ->
+          existing
+          |> CollectionItem.changeset(item_attrs)
+          |> repo.update()
+      end
+    end)
+    |> Multi.run(:series_item, fn repo, %{series_collection: col, series_item_upserted: item} ->
+      reindex_collection_by_sequence(repo, col.id)
+      {:ok, repo.get!(CollectionItem, item.id)}
+    end)
+  end
+
+  defp reindex_collection_by_sequence(repo, collection_id) do
+    now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+    repo.query!(
+      """
+      UPDATE collection_items AS ci
+      SET position = ranked.new_pos, updated_at = $2
+      FROM (
+        SELECT id, (ROW_NUMBER() OVER (ORDER BY sort_order ASC NULLS LAST, position ASC, id ASC) - 1)::integer AS new_pos
+        FROM collection_items
+        WHERE collection_id = $1
+      ) AS ranked
+      WHERE ci.id = ranked.id
+        AND ci.collection_id = $1
+        AND ci.position IS DISTINCT FROM ranked.new_pos
+      """,
+      [collection_id, now]
+    )
+  end
+
+  defp blank?(nil), do: true
+  defp blank?(val) when is_binary(val), do: String.trim(val) == ""
+  defp blank?(_), do: false
+
   def update_collection_item(item_id, attrs) do
     case Repo.get(CollectionItem, item_id) do
       nil ->
@@ -184,6 +269,9 @@ defmodule Sonnet.Library.Collections do
 
   def reorder_collection_items(collection_id, ordered_item_ids) when is_list(ordered_item_ids) do
     Repo.transaction(fn ->
+      from(c in Collection, where: c.id == ^collection_id, lock: "FOR UPDATE")
+      |> Repo.one()
+
       now = DateTime.utc_now() |> DateTime.truncate(:second)
 
       ordered_item_ids

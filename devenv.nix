@@ -22,7 +22,11 @@ in
     pkgs.beam29Packages.rebar3
   ];
 
-  env.MIX_REBAR3 = "${pkgs.beam29Packages.rebar3}/bin/rebar3";
+  env = {
+    MIX_REBAR3 = "${pkgs.beam29Packages.rebar3}/bin/rebar3";
+  } // lib.optionalAttrs (config.secretspec.secrets ? SONNET_AUDIOBOOKDB_API_KEY) {
+    SONNET_AUDIOBOOKDB_API_KEY = config.secretspec.secrets.SONNET_AUDIOBOOKDB_API_KEY;
+  };
 
   languages.nix.enable = true;
   languages.elixir = {

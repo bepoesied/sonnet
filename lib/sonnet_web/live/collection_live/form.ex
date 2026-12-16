@@ -699,24 +699,4 @@ defmodule SonnetWeb.CollectionLive.Form do
   defp book_count_label(0), do: "Empty"
   defp book_count_label(1), do: "1 book"
   defp book_count_label(n), do: "#{n} books"
-
-  defp safe_return_to(path) when is_binary(path) do
-    if String.starts_with?(path, "/library") and not String.starts_with?(path, "//") do
-      path
-    else
-      ~p"/library"
-    end
-  end
-
-  defp safe_return_to(_), do: ~p"/library"
-
-  defp parse_id(value) when is_binary(value) do
-    case Integer.parse(value) do
-      {integer, ""} when integer > 0 -> {:ok, integer}
-      _ -> :error
-    end
-  end
-
-  defp parse_id(value) when is_integer(value) and value > 0, do: {:ok, value}
-  defp parse_id(_), do: :error
 end

@@ -3,6 +3,7 @@ defmodule Sonnet.MediaTest do
 
   alias Sonnet.Media
   alias Sonnet.Test.AudioFixtures
+  alias Sonnet.Test.S3Stub
 
   describe "file_hash/1" do
     test "returns a sha256 hash for a file" do
@@ -225,6 +226,38 @@ defmodule Sonnet.MediaTest do
         assert segment.title == nil
         assert File.exists?(segment.path)
       end)
+    end
+  end
+
+  describe "process_cover_binary/2" do
+    test "converts an animated GIF cover to a single-frame JPEG and uploads it" do
+      gif_binary =
+        Media.with_temp_dir(fn work_dir ->
+          gif_path = Path.join(work_dir, "animated.gif")
+
+          {_, 0} =
+            System.cmd(
+              "ffmpeg",
+              [
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=duration=0.3:size=32x32:rate=10",
+                "-y",
+                gif_path
+              ],
+              stderr_to_stdout: true
+            )
+
+          File.read!(gif_path)
+        end)
+
+      s3 = S3Stub.start!()
+
+      assert {:ok, "covers/" <> _ = s3_key} = Media.process_cover_binary(gif_binary, ".gif")
+      assert String.ends_with?(s3_key, ".jpg")
+      uploaded = Agent.get(s3, &Map.get(&1.objects, Sonnet.Storage.full_key(s3_key)))
+      assert <<0xFF, 0xD8, 0xFF, _::binary>> = uploaded
     end
   end
 end
