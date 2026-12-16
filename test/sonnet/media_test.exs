@@ -55,12 +55,74 @@ defmodule Sonnet.MediaTest do
 
       assert Media.merge_metadata(%{"title" => "User Title", "author" => "   "}, probe) == %{
                "title" => "User Title",
+               "subtitle" => nil,
                "author" => "Probe Author",
                "narrator" => "Probe Narrator",
-               "description" => "Probe Description"
+               "description" => "Probe Description",
+               "published_year" => nil,
+               "publisher" => nil,
+               "asin" => nil,
+               "isbn" => nil,
+               "language" => nil,
+               "genres" => [],
+               "collection" => nil,
+               "collection_sequence" => nil,
+               "series" => nil,
+               "series_sequence" => nil
              }
 
       assert Media.merge_metadata(%{}, %{}, "Filename Fallback")["title"] == "Filename Fallback"
+    end
+
+    test "extracts extended audiobook tags including series, narrator fallback, asin, and genres" do
+      probe = %{
+        "format" => %{
+          "tags" => %{
+            "title" => "The Way of Kings",
+            "subtitle" => "Book One of the Stormlight Archive",
+            "artist" => "Brandon Sanderson",
+            "album_artist" => "Brandon Sanderson",
+            "composer" => "Michael Kramer, Kate Reading",
+            "synopsis" => "Roshar is a world of stone and storms.",
+            "date" => "2010-08-31",
+            "publisher" => "Macmillan Audio",
+            "audible_asin" => "B003ZWFO7E",
+            "isbn" => "9780765326355",
+            "language" => "English",
+            "genre" => "Fantasy, Epic Fantasy / Sci-Fi",
+            "movementname" => "The Stormlight Archive",
+            "movement" => "1"
+          }
+        }
+      }
+
+      metadata = Media.merge_metadata(%{}, probe)
+
+      assert metadata["title"] == "The Way of Kings"
+      assert metadata["subtitle"] == "Book One of the Stormlight Archive"
+      assert metadata["author"] == "Brandon Sanderson"
+      assert metadata["narrator"] == "Michael Kramer, Kate Reading"
+      assert metadata["description"] == "Roshar is a world of stone and storms."
+      assert metadata["published_year"] == 2010
+      assert metadata["publisher"] == "Macmillan Audio"
+      assert metadata["asin"] == "B003ZWFO7E"
+      assert metadata["isbn"] == "9780765326355"
+      assert metadata["language"] == "English"
+      assert metadata["genres"] == ["Fantasy", "Epic Fantasy", "Sci-Fi"]
+      assert metadata["series"] == "The Stormlight Archive"
+      assert metadata["series_sequence"] == "1"
+    end
+
+    test "parses embedded sequence numbers from series or grouping tags" do
+      probe_hash = %{"format" => %{"tags" => %{"grouping" => "Mistborn #2.5"}}}
+      meta_hash = Media.merge_metadata(%{}, probe_hash)
+      assert meta_hash["series"] == "Mistborn"
+      assert meta_hash["series_sequence"] == "2.5"
+
+      probe_book = %{"format" => %{"tags" => %{"series" => "Red Rising, Book 3"}}}
+      meta_book = Media.merge_metadata(%{}, probe_book)
+      assert meta_book["series"] == "Red Rising"
+      assert meta_book["series_sequence"] == "3"
     end
 
     test "prefers album over title when prefer_album: true is set" do

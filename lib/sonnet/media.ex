@@ -109,11 +109,38 @@ defmodule Sonnet.Media do
           empty_string_to_nil(Map.get(format_tags, "album"))
       end
 
+    author =
+      empty_string_to_nil(Map.get(format_tags, "artist")) ||
+        empty_string_to_nil(Map.get(format_tags, "author"))
+
+    narrator = extract_narrator(format_tags, author)
+
+    description =
+      empty_string_to_nil(Map.get(format_tags, "description")) ||
+        empty_string_to_nil(Map.get(format_tags, "synopsis")) ||
+        empty_string_to_nil(Map.get(format_tags, "comment"))
+
+    {series, series_sequence} = extract_series(format_tags)
+
     %{
       "title" => title,
-      "author" => Map.get(format_tags, "artist"),
-      "narrator" => Map.get(format_tags, "album_artist"),
-      "description" => Map.get(format_tags, "description")
+      "subtitle" =>
+        empty_string_to_nil(Map.get(format_tags, "subtitle")) ||
+          empty_string_to_nil(Map.get(format_tags, "©st3")),
+      "author" => author,
+      "narrator" => narrator,
+      "description" => description,
+      "published_year" => extract_published_year(format_tags),
+      "publisher" => empty_string_to_nil(Map.get(format_tags, "publisher")),
+      "asin" =>
+        empty_string_to_nil(Map.get(format_tags, "asin")) ||
+          empty_string_to_nil(Map.get(format_tags, "audible_asin")) ||
+          empty_string_to_nil(Map.get(format_tags, "cde_content_id")),
+      "isbn" => empty_string_to_nil(Map.get(format_tags, "isbn")),
+      "language" => empty_string_to_nil(Map.get(format_tags, "language")),
+      "genres" => extract_genres(format_tags),
+      "series" => series,
+      "series_sequence" => series_sequence
     }
   end
 
@@ -121,12 +148,18 @@ defmodule Sonnet.Media do
     user_metadata = user_metadata || %{}
     probe_metadata = metadata_from_probe(probe, opts)
 
+    user_genres = parse_genres_value(user_metadata["genres"])
+    probe_genres = parse_genres_value(probe_metadata["genres"])
+
     %{
       "title" =>
         empty_string_to_nil(user_metadata["title"]) ||
           empty_string_to_nil(probe_metadata["title"]) ||
           empty_string_to_nil(fallback_title) ||
           "Untitled Book",
+      "subtitle" =>
+        empty_string_to_nil(user_metadata["subtitle"]) ||
+          empty_string_to_nil(probe_metadata["subtitle"]),
       "author" =>
         empty_string_to_nil(user_metadata["author"]) ||
           empty_string_to_nil(probe_metadata["author"]),
@@ -135,8 +168,148 @@ defmodule Sonnet.Media do
           empty_string_to_nil(probe_metadata["narrator"]),
       "description" =>
         empty_string_to_nil(user_metadata["description"]) ||
-          empty_string_to_nil(probe_metadata["description"])
+          empty_string_to_nil(probe_metadata["description"]),
+      "published_year" =>
+        parse_year(user_metadata["published_year"]) ||
+          parse_year(probe_metadata["published_year"]),
+      "publisher" =>
+        empty_string_to_nil(user_metadata["publisher"]) ||
+          empty_string_to_nil(probe_metadata["publisher"]),
+      "asin" =>
+        empty_string_to_nil(user_metadata["asin"]) ||
+          empty_string_to_nil(probe_metadata["asin"]),
+      "isbn" =>
+        empty_string_to_nil(user_metadata["isbn"]) ||
+          empty_string_to_nil(probe_metadata["isbn"]),
+      "language" =>
+        empty_string_to_nil(user_metadata["language"]) ||
+          empty_string_to_nil(probe_metadata["language"]),
+      "genres" => if(user_genres != [], do: user_genres, else: probe_genres),
+      "collection" =>
+        empty_string_to_nil(user_metadata["collection"]) ||
+          empty_string_to_nil(user_metadata["series"]) ||
+          empty_string_to_nil(probe_metadata["collection"]) ||
+          empty_string_to_nil(probe_metadata["series"]),
+      "collection_sequence" =>
+        empty_string_to_nil(user_metadata["collection_sequence"]) ||
+          empty_string_to_nil(user_metadata["series_sequence"]) ||
+          empty_string_to_nil(probe_metadata["collection_sequence"]) ||
+          empty_string_to_nil(probe_metadata["series_sequence"]),
+      "series" =>
+        empty_string_to_nil(user_metadata["series"]) ||
+          empty_string_to_nil(probe_metadata["series"]),
+      "series_sequence" =>
+        empty_string_to_nil(user_metadata["series_sequence"]) ||
+          empty_string_to_nil(probe_metadata["series_sequence"])
     }
+  end
+
+  defp extract_narrator(format_tags, author) do
+    explicit_narrator = empty_string_to_nil(Map.get(format_tags, "narrator"))
+    album_artist = empty_string_to_nil(Map.get(format_tags, "album_artist"))
+    composer = empty_string_to_nil(Map.get(format_tags, "composer"))
+
+    cond do
+      not is_nil(explicit_narrator) ->
+        explicit_narrator
+
+      not is_nil(album_artist) and album_artist != author ->
+        album_artist
+
+      not is_nil(composer) ->
+        composer
+
+      true ->
+        album_artist
+    end
+  end
+
+  defp extract_published_year(format_tags) do
+    parse_year(Map.get(format_tags, "date")) ||
+      parse_year(Map.get(format_tags, "year")) ||
+      parse_year(Map.get(format_tags, "release_date"))
+  end
+
+  defp parse_year(year) when is_integer(year) and year > 0 and year <= 9999, do: year
+
+  defp parse_year(value) when is_binary(value) do
+    case Regex.run(~r/\b(\d{4})\b/, String.trim(value)) do
+      [_, year_str] ->
+        case Integer.parse(year_str) do
+          {year, ""} when year > 0 and year <= 9999 -> year
+          _ -> nil
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  defp parse_year(_), do: nil
+
+  defp extract_genres(format_tags) do
+    format_tags
+    |> Map.get("genre")
+    |> parse_genres_value()
+  end
+
+  defp parse_genres_value(nil), do: []
+
+  defp parse_genres_value(value) when is_binary(value) do
+    value
+    |> String.split([",", ";", "/"], trim: true)
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.uniq()
+  end
+
+  defp parse_genres_value(value) when is_list(value) do
+    value
+    |> Enum.filter(&is_binary/1)
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.uniq()
+  end
+
+  defp parse_genres_value(_), do: []
+
+  defp extract_series(format_tags) do
+    raw_series =
+      empty_string_to_nil(Map.get(format_tags, "series")) ||
+        empty_string_to_nil(Map.get(format_tags, "movementname")) ||
+        empty_string_to_nil(Map.get(format_tags, "grouping"))
+
+    raw_sequence =
+      empty_string_to_nil(Map.get(format_tags, "series-part")) ||
+        empty_string_to_nil(Map.get(format_tags, "series_part")) ||
+        empty_string_to_nil(Map.get(format_tags, "movement")) ||
+        empty_string_to_nil(Map.get(format_tags, "movementindex"))
+
+    case {raw_series, raw_sequence} do
+      {nil, _} ->
+        {nil, nil}
+
+      {series_name, nil} ->
+        parse_embedded_series_sequence(series_name)
+
+      {series_name, sequence} ->
+        {series_name, sequence}
+    end
+  end
+
+  defp parse_embedded_series_sequence(series_name) do
+    cond do
+      match = Regex.run(~r/^(.+?)\s+#(\d+(?:\.\d+)?)$/, series_name) ->
+        [_, name, seq] = match
+        {String.trim(name), seq}
+
+      match = Regex.run(~r/^(.+?),\s*Book\s+(\d+(?:\.\d+)?)$/i, series_name) ->
+        [_, name, seq] = match
+        {String.trim(name), seq}
+
+      true ->
+        {series_name, nil}
+    end
   end
 
   @doc """

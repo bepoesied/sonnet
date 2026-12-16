@@ -19,6 +19,8 @@ Implemented endpoints:
 - `PUT /api/books/:id/progress`
 - `PUT /api/books/:id/complete`
 - `PUT /api/books/:id/incomplete`
+- `GET /api/collections`
+- `GET /api/collections/:id`
 
 Not included in this milestone:
 
@@ -217,11 +219,26 @@ Success `200` is an array:
   {
     "id": 1,
     "title": "Book Title",
+    "subtitle": "Optional Subtitle",
     "author": "Author Name",
     "narrator": "Narrator Name",
     "description": "Description text",
+    "published_year": 2020,
+    "publisher": "Publisher Name",
+    "asin": "B08G9PRS1K",
+    "isbn": "9780765326355",
+    "language": "English",
+    "genres": ["Fantasy"],
     "cover_url": "https://storage.test/cover",
-    "is_completed": false
+    "is_completed": false,
+    "collections": [
+      {
+        "id": 4,
+        "name": "The Stormlight Archive",
+        "sequence": "1",
+        "sort_order": 1.0
+      }
+    ]
   }
 ]
 ```
@@ -237,11 +254,26 @@ Success `200`:
 {
   "id": 1,
   "title": "Book Title",
+  "subtitle": "Optional Subtitle",
   "author": "Author Name",
   "narrator": "Narrator Name",
   "description": "Description text",
+  "published_year": 2020,
+  "publisher": "Publisher Name",
+  "asin": "B08G9PRS1K",
+  "isbn": "9780765326355",
+  "language": "English",
+  "genres": ["Fantasy"],
   "cover_url": "https://storage.test/cover",
   "is_completed": false,
+  "collections": [
+    {
+      "id": 4,
+      "name": "The Stormlight Archive",
+      "sequence": "1",
+      "sort_order": 1.0
+    }
+  ],
   "chapters": [
     {
       "id": 10,
@@ -262,6 +294,42 @@ Success `200`:
   }
 }
 ```
+
+## Collections
+
+Collections can be nested arbitrarily (e.g. a universe containing sub-series)
+and books may belong to multiple collections.
+
+### `GET /api/collections`
+
+Requires Bearer auth. Returns all collections ordered alphabetically with item,
+descendant book, and per-user completion counts, plus up to 4 mosaic cover URLs.
+
+```json
+[
+  {
+    "id": 7,
+    "name": "The Cosmere",
+    "description": "Shared universe",
+    "cover_url": "https://storage.test/cover",
+    "preview_cover_urls": [
+      "https://storage.test/c1",
+      "https://storage.test/c2"
+    ],
+    "item_count": 4,
+    "book_count": 11,
+    "completed_count": 6,
+    "is_completed": false
+  }
+]
+```
+
+### `GET /api/collections/:id`
+
+Requires Bearer auth. Returns collection details with ordered `items`. Each item
+has `type` (`"collection"` or `"book"`), `position`, optional `sequence` and
+`sort_order`, and either a `collection` summary or a `book` summary. Invalid IDs
+return `400`; missing collections return `404`.
 
 If no progress exists, `progress` is:
 

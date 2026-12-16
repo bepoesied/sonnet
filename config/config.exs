@@ -58,7 +58,8 @@ config :ex_aws, http_client: ExAws.Request.Req
 # Configure esbuild (the version is required)
 config :esbuild,
   version: "0.27.2",
-  path: "esbuild",
+  version_check: false,
+  path: System.find_executable("esbuild"),
   sonnet: [
     args:
       ~w(js/app.js --bundle --target=es2022 --outdir=../priv/static/assets/js --external:/fonts/* --external:/images/* --alias:@=.),
@@ -75,7 +76,8 @@ config :esbuild,
 # Configure tailwind (the version is required)
 config :tailwind,
   version: "4.3.3",
-  path: "tailwindcss",
+  version_check: false,
+  path: System.find_executable("tailwindcss"),
   sonnet: [
     args: ~w(
       --input=assets/css/app.css

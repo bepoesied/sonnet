@@ -48,6 +48,8 @@ defmodule SonnetWeb.Router do
     put "/books/:id/progress", BookController, :update_progress
     put "/books/:id/complete", BookController, :complete
     put "/books/:id/incomplete", BookController, :incomplete
+    get "/collections", CollectionController, :index
+    get "/collections/:id", CollectionController, :show
   end
 
   if Application.compile_env(:sonnet, :dev_routes) do
@@ -60,19 +62,7 @@ defmodule SonnetWeb.Router do
     end
   end
 
-  # Authenticated routes
-  scope "/", SonnetWeb do
-    pipe_through [:browser, :require_authenticated_user]
-
-    get "/player/:book_id", PlayerController, :show
-
-    live_session :require_authenticated_user,
-      on_mount: [{SonnetWeb.UserAuth, :require_authenticated}] do
-      live "/library", LibraryLive, :index
-      live "/library/books/:id/edit", LibraryLive, :edit
-    end
-  end
-
+  # Admin-only routes (declared before /library/collections/:id so /new matches first)
   scope "/", SonnetWeb do
     pipe_through [:browser, :require_authenticated_user, :require_admin_user]
 
@@ -81,6 +71,9 @@ defmodule SonnetWeb.Router do
         {SonnetWeb.UserAuth, :require_authenticated},
         {SonnetWeb.UserAuth, :require_admin}
       ] do
+      live "/library/books/:id/edit", BookLive.Edit, :edit
+      live "/library/collections/new", CollectionLive.Form, :new
+      live "/library/collections/:id/edit", CollectionLive.Form, :edit
       live "/upload", UploadLive, :single
       live "/upload/chapters", UploadLive, :multi
       live "/upload/s3", UploadLive, :bulk
@@ -92,6 +85,19 @@ defmodule SonnetWeb.Router do
         {SonnetWeb.UserAuth, :require_admin}
       ]
     )
+  end
+
+  # Authenticated routes
+  scope "/", SonnetWeb do
+    pipe_through [:browser, :require_authenticated_user]
+
+    get "/player/:book_id", PlayerController, :show
+
+    live_session :require_authenticated_user,
+      on_mount: [{SonnetWeb.UserAuth, :require_authenticated}] do
+      live "/library", LibraryLive, :index
+      live "/library/collections/:id", CollectionLive.Show, :show
+    end
   end
 
   scope "/auth", SonnetWeb do
