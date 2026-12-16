@@ -179,13 +179,8 @@ defmodule Sonnet.Library.Books do
 
   def update_book(id, attrs) do
     book = get_book!(id)
-    old_cover_key = book.cover_s3_key
 
-    Multi.new()
-    |> Multi.update(:book, Book.changeset(book, attrs))
-    |> Multi.merge(fn %{book: updated_book} ->
-      enqueue_cover_cleanup_if_changed(old_cover_key, updated_book.cover_s3_key)
-    end)
+    update_book_multi(book, attrs)
     |> Repo.transaction()
     |> case do
       {:ok, %{book: updated_book}} ->
@@ -197,6 +192,80 @@ defmodule Sonnet.Library.Books do
 
       {:error, _step, reason, _changes} ->
         {:error, reason}
+    end
+  end
+
+  @doc """
+  Atomically updates a book's metadata (plus old cover cleanup) and optionally
+  places it in a series collection in a single transaction with one broadcast.
+  """
+  def apply_book_metadata(id, attrs, series \\ nil) do
+    multi =
+      Multi.new()
+      |> Multi.run(:existing_book, fn repo, _ ->
+        case repo.one(from b in Book, where: b.id == ^id, lock: "FOR UPDATE") do
+          nil -> {:error, :not_found}
+          book -> {:ok, book}
+        end
+      end)
+      |> Multi.merge(fn %{existing_book: book} ->
+        if map_size(attrs) == 0 do
+          Multi.put(Multi.new(), :book, book)
+        else
+          update_book_multi(book, attrs)
+        end
+      end)
+      |> maybe_merge_series(series)
+
+    case Repo.transaction(multi) do
+      {:ok, %{book: updated_book}} ->
+        Library.broadcast_books_updated()
+        {:ok, get_book!(updated_book.id)}
+
+      {:error, :book, changeset, _changes} ->
+        maybe_cleanup_orphaned_cover(attrs)
+        {:error, changeset}
+
+      {:error, _step, reason, _changes} ->
+        maybe_cleanup_orphaned_cover(attrs)
+        {:error, reason}
+    end
+  end
+
+  defp update_book_multi(%Book{} = book, attrs) do
+    old_cover_key = book.cover_s3_key
+
+    Multi.new()
+    |> Multi.update(:book, Book.changeset(book, attrs))
+    |> Multi.merge(fn %{book: updated_book} ->
+      enqueue_cover_cleanup_if_changed(old_cover_key, updated_book.cover_s3_key)
+    end)
+  end
+
+  defp maybe_merge_series(multi, nil), do: multi
+
+  defp maybe_merge_series(multi, %{name: name} = series) do
+    Multi.merge(multi, fn %{book: updated_book} ->
+      Collections.put_book_in_series_multi(name, updated_book.id,
+        sequence: Map.get(series, :position),
+        sort_order: Map.get(series, :sort_key),
+        description: Map.get(series, :description)
+      )
+    end)
+  end
+
+  defp maybe_cleanup_orphaned_cover(attrs) do
+    case Map.get(attrs, "cover_s3_key") || Map.get(attrs, :cover_s3_key) do
+      key when is_binary(key) and key != "" ->
+        Oban.insert(
+          Sonnet.Workers.S3ObjectCleanup.new(%{
+            "s3_key" => key,
+            "only_if_unreferenced" => true
+          })
+        )
+
+      _ ->
+        :ok
     end
   end
 

@@ -87,6 +87,7 @@ defmodule SonnetWeb do
       # Core UI components
       import SonnetWeb.CoreComponents
       import SonnetWeb.BookComponents
+      import SonnetWeb.Params
 
       # Common modules used in templates
       alias Phoenix.LiveView.JS

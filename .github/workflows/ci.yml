@@ -18,6 +18,8 @@ jobs:
   test:
     name: Build and test
     runs-on: ubuntu-latest
+    env:
+      SECRETSPEC_PROVIDER: env
 
     steps:
       - name: Checkout

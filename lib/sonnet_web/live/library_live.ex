@@ -342,14 +342,4 @@ defmodule SonnetWeb.LibraryLive do
       chapter -> {:ok, chapter.id}
     end
   end
-
-  defp parse_id(value) when is_binary(value) do
-    case Integer.parse(value) do
-      {integer, ""} when integer > 0 -> {:ok, integer}
-      _ -> :error
-    end
-  end
-
-  defp parse_id(value) when is_integer(value) and value > 0, do: {:ok, value}
-  defp parse_id(_value), do: :error
 end

@@ -451,14 +451,4 @@ defmodule SonnetWeb.CollectionLive.Show do
   defp completion_percent(%{book_count: total, completed_count: done}) do
     round(done / total * 100)
   end
-
-  defp parse_id(value) when is_binary(value) do
-    case Integer.parse(value) do
-      {integer, ""} when integer > 0 -> {:ok, integer}
-      _ -> :error
-    end
-  end
-
-  defp parse_id(value) when is_integer(value) and value > 0, do: {:ok, value}
-  defp parse_id(_), do: :error
 end

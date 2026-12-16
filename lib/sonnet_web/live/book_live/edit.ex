@@ -57,6 +57,15 @@ defmodule SonnetWeb.BookLive.Edit do
             <h1 class="text-2xl sm:text-3xl font-bold tracking-tight truncate">Edit Book</h1>
             <p class="text-sm opacity-65 truncate">{@book.title}</p>
           </div>
+
+          <.link
+            id="match-metadata-link"
+            navigate={match_book_path(@book.id, @return_to)}
+            class="btn btn-outline btn-sm gap-1.5 shrink-0"
+          >
+            <.icon name="hero-magnifying-glass" class="size-4" />
+            <span>Match Metadata</span>
+          </.link>
         </div>
 
         <div class="card bg-base-200/60 border border-base-content/10">
@@ -212,23 +221,12 @@ defmodule SonnetWeb.BookLive.Edit do
     end
   end
 
-  defp safe_return_to(path) when is_binary(path) do
-    if String.starts_with?(path, "/library") and not String.starts_with?(path, "//") do
-      path
+  defp match_book_path(book_id, return_to) do
+    if return_to == ~p"/library" do
+      ~p"/library/books/#{book_id}/match"
     else
-      ~p"/library"
+      edit_return = ~p"/library/books/#{book_id}/edit?#{%{return_to: return_to}}"
+      ~p"/library/books/#{book_id}/match?#{%{return_to: edit_return}}"
     end
   end
-
-  defp safe_return_to(_), do: ~p"/library"
-
-  defp parse_id(value) when is_binary(value) do
-    case Integer.parse(value) do
-      {integer, ""} when integer > 0 -> {:ok, integer}
-      _ -> :error
-    end
-  end
-
-  defp parse_id(value) when is_integer(value) and value > 0, do: {:ok, value}
-  defp parse_id(_), do: :error
 end

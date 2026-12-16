@@ -436,6 +436,25 @@ defmodule Sonnet.Media do
     end)
   end
 
+  @doc """
+  Converts an in-memory cover image binary to a resized JPEG and uploads it to S3.
+  """
+  def process_cover_binary(binary, ext \\ ".jpg") when is_binary(binary) do
+    safe_ext =
+      if is_binary(ext) and Regex.match?(~r/^\.[a-z0-9]{1,8}$/i, ext),
+        do: String.downcase(ext),
+        else: ".jpg"
+
+    with_temp_dir(fn work_dir ->
+      temp_path = Path.join(work_dir, "cover#{safe_ext}")
+
+      with :ok <- File.write(temp_path, binary),
+           {:ok, jpg_path} <- convert_to_jpg(temp_path, work_dir) do
+        upload_cover(jpg_path)
+      end
+    end)
+  end
+
   def file_hash(path) do
     File.stream!(path, @hash_chunk_size)
     |> Enum.reduce(:crypto.hash_init(:sha256), fn chunk, acc ->
@@ -651,7 +670,7 @@ defmodule Sonnet.Media do
     end
   end
 
-  defp convert_to_jpg!(input_path, work_dir) do
+  defp convert_to_jpg(input_path, work_dir) do
     output_path = Path.join(work_dir, "cover_#{Ecto.UUID.generate()}.jpg")
 
     case System.cmd(
@@ -659,6 +678,9 @@ defmodule Sonnet.Media do
            [
              "-i",
              input_path,
+             "-an",
+             "-frames:v",
+             "1",
              "-vf",
              "scale='min(800,iw)':-2",
              "-q:v",
@@ -672,13 +694,23 @@ defmodule Sonnet.Media do
          ) do
       {_, 0} ->
         if File.exists?(output_path) and File.stat!(output_path).size > 0 do
-          output_path
+          {:ok, output_path}
         else
-          raise "Failed to convert cover to JPG"
+          File.rm(output_path)
+          {:error, :empty_cover}
         end
 
-      {error, _} ->
-        raise "FFmpeg error: #{error}"
+      {output, exit_code} ->
+        File.rm(output_path)
+        {:error, {:ffmpeg_failed, exit_code, output}}
+    end
+  end
+
+  defp convert_to_jpg!(input_path, work_dir) do
+    case convert_to_jpg(input_path, work_dir) do
+      {:ok, output_path} -> output_path
+      {:error, :empty_cover} -> raise "Failed to convert cover to JPG"
+      {:error, {:ffmpeg_failed, _code, error}} -> raise "FFmpeg error: #{error}"
     end
   end
 
