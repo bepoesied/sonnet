@@ -50,6 +50,8 @@ defmodule SonnetWeb.Router do
     put "/books/:id/incomplete", BookController, :incomplete
     get "/collections", CollectionController, :index
     get "/collections/:id", CollectionController, :show
+    put "/collections/:id/complete", CollectionController, :complete
+    put "/collections/:id/incomplete", CollectionController, :incomplete
   end
 
   if Application.compile_env(:sonnet, :dev_routes) do

@@ -21,6 +21,8 @@ Implemented endpoints:
 - `PUT /api/books/:id/incomplete`
 - `GET /api/collections`
 - `GET /api/collections/:id`
+- `PUT /api/collections/:id/complete`
+- `PUT /api/collections/:id/incomplete`
 
 Not included in this milestone:
 
@@ -231,6 +233,9 @@ Success `200` is an array:
     "genres": ["Fantasy"],
     "cover_url": "https://storage.test/cover",
     "is_completed": false,
+    "progress_percent": 42,
+    "last_played_at": "2026-05-15T12:00:00Z",
+    "inserted_at": "2026-05-01T08:30:00Z",
     "collections": [
       {
         "id": 4,
@@ -242,6 +247,14 @@ Success `200` is an array:
   }
 ]
 ```
+
+Notes on book summary fields:
+
+- `progress_percent` is an integer `0..100` (`0` when unstarted, `1..99` when in
+  progress, `100` when `is_completed` is `true`).
+- `last_played_at` is the ISO 8601 UTC timestamp of the user's latest listening
+  activity for the book, or `null` if no progress exists.
+- `inserted_at` is the ISO 8601 UTC timestamp when the book was added.
 
 ### `GET /api/books/:id`
 
@@ -266,6 +279,9 @@ Success `200`:
   "genres": ["Fantasy"],
   "cover_url": "https://storage.test/cover",
   "is_completed": false,
+  "progress_percent": 42,
+  "last_played_at": "2026-05-15T12:00:00Z",
+  "inserted_at": "2026-05-01T08:30:00Z",
   "collections": [
     {
       "id": 4,
@@ -295,42 +311,6 @@ Success `200`:
 }
 ```
 
-## Collections
-
-Collections can be nested arbitrarily (e.g. a universe containing sub-series)
-and books may belong to multiple collections.
-
-### `GET /api/collections`
-
-Requires Bearer auth. Returns all collections ordered alphabetically with item,
-descendant book, and per-user completion counts, plus up to 4 mosaic cover URLs.
-
-```json
-[
-  {
-    "id": 7,
-    "name": "The Cosmere",
-    "description": "Shared universe",
-    "cover_url": "https://storage.test/cover",
-    "preview_cover_urls": [
-      "https://storage.test/c1",
-      "https://storage.test/c2"
-    ],
-    "item_count": 4,
-    "book_count": 11,
-    "completed_count": 6,
-    "is_completed": false
-  }
-]
-```
-
-### `GET /api/collections/:id`
-
-Requires Bearer auth. Returns collection details with ordered `items`. Each item
-has `type` (`"collection"` or `"book"`), `position`, optional `sequence` and
-`sort_order`, and either a `collection` summary or a `book` summary. Invalid IDs
-return `400`; missing collections return `404`.
-
 If no progress exists, `progress` is:
 
 ```json
@@ -344,6 +324,158 @@ If no progress exists, `progress` is:
 
 Invalid book IDs return `400`. Missing books return `404`. Auth failures
 return `401`.
+
+## Collections
+
+Collections can be nested arbitrarily (e.g. a universe containing sub-series)
+and books may belong to multiple collections.
+
+### `GET /api/collections`
+
+Requires Bearer auth. Returns all collections ordered alphabetically with
+hierarchy info, derived author, item/descendant book/completion counts,
+timestamps, optional custom cover, and up to 4 mosaic cover URLs.
+
+```json
+[
+  {
+    "id": 7,
+    "name": "The Cosmere",
+    "author": "Brandon Sanderson",
+    "description": "Shared universe",
+    "cover_url": null,
+    "preview_cover_urls": [
+      "https://storage.test/c1",
+      "https://storage.test/c2"
+    ],
+    "parent_collection_ids": [],
+    "is_top_level": true,
+    "item_count": 4,
+    "book_count": 11,
+    "completed_count": 6,
+    "is_completed": false,
+    "inserted_at": "2026-05-01T08:00:00Z",
+    "last_played_at": "2026-05-15T12:00:00Z"
+  }
+]
+```
+
+Notes on collection summary fields:
+
+- `cover_url` is set **only** when the collection has a custom cover (`null`
+  otherwise). Render `cover_url` when present; otherwise render a 2x2 mosaic
+  from `preview_cover_urls` (or fall back to `preview_cover_urls[0]`).
+- `parent_collection_ids` lists all parent collection IDs (sorted).
+  `is_top_level` is `true` when `parent_collection_ids` is empty.
+- `author` is derived when all descendant books with an author share the same
+  one, otherwise `null`.
+- `last_played_at` is the latest listening activity timestamp across all
+  descendant books, or `null` if none have progress.
+
+### `GET /api/collections/:id`
+
+Requires Bearer auth. Returns collection details with `next_book_id` and ordered
+`items`. Each item has `type` (`"collection"` or `"book"`), `position`, optional
+`sequence` and `sort_order`, and either a `collection` summary or a `book`
+summary. `next_book_id` is the ID of the first uncompleted descendant book in
+collection order (falling back to the first descendant book if all are
+completed, or `null` if the collection has no descendant books).
+
+Success `200`:
+
+```json
+{
+  "id": 7,
+  "name": "The Cosmere",
+  "author": "Brandon Sanderson",
+  "description": "Shared universe",
+  "cover_url": null,
+  "preview_cover_urls": ["https://storage.test/c1", "https://storage.test/c2"],
+  "parent_collection_ids": [],
+  "is_top_level": true,
+  "item_count": 2,
+  "book_count": 2,
+  "completed_count": 1,
+  "is_completed": false,
+  "inserted_at": "2026-05-01T08:00:00Z",
+  "last_played_at": "2026-05-15T12:00:00Z",
+  "next_book_id": 2,
+  "items": [
+    {
+      "id": 100,
+      "type": "collection",
+      "position": 0,
+      "sequence": "1",
+      "sort_order": 1.0,
+      "collection": {
+        "id": 8,
+        "name": "Mistborn",
+        "author": "Brandon Sanderson",
+        "description": null,
+        "cover_url": null,
+        "preview_cover_urls": ["https://storage.test/c1"],
+        "parent_collection_ids": [7],
+        "is_top_level": false,
+        "item_count": 1,
+        "book_count": 1,
+        "completed_count": 0,
+        "is_completed": false,
+        "inserted_at": "2026-05-01T08:05:00Z",
+        "last_played_at": null
+      }
+    },
+    {
+      "id": 101,
+      "type": "book",
+      "position": 1,
+      "sequence": "2",
+      "sort_order": 2.0,
+      "book": {
+        "id": 1,
+        "title": "Elantris",
+        "subtitle": null,
+        "author": "Brandon Sanderson",
+        "narrator": "Jack Garrett",
+        "description": null,
+        "published_year": 2005,
+        "publisher": null,
+        "asin": null,
+        "isbn": null,
+        "language": "English",
+        "genres": ["Fantasy"],
+        "cover_url": "https://storage.test/c2",
+        "is_completed": true,
+        "progress_percent": 100,
+        "last_played_at": "2026-05-15T12:00:00Z",
+        "inserted_at": "2026-05-01T08:10:00Z",
+        "collections": [
+          {
+            "id": 7,
+            "name": "The Cosmere",
+            "sequence": "2",
+            "sort_order": 2.0
+          }
+        ]
+      }
+    }
+  ]
+}
+```
+
+Invalid collection IDs return `400`. Missing collections return `404`. Auth
+failures return `401`.
+
+### `PUT /api/collections/:id/complete`
+
+Requires Bearer auth. Marks all descendant books in the collection (including
+nested sub-collections) complete for the user and returns `204 No Content`.
+Invalid IDs return `400`. Missing collections return `404`.
+
+### `PUT /api/collections/:id/incomplete`
+
+Requires Bearer auth. Marks all descendant books in the collection (including
+nested sub-collections) incomplete for the user and returns `204 No Content`.
+Invalid IDs return `400`. Missing collections return `404`.
 
 ## Downloads And Offline Playback
 

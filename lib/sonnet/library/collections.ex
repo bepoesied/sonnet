@@ -9,6 +9,7 @@ defmodule Sonnet.Library.Collections do
   alias Sonnet.Library.Books
   alias Sonnet.Library.Collection
   alias Sonnet.Library.CollectionItem
+  alias Sonnet.Library.CollectionSummary
   alias Sonnet.Library.Progress
   alias Sonnet.Repo
 
@@ -19,6 +20,10 @@ defmodule Sonnet.Library.Collections do
   def list_collections(user_id \\ nil) do
     collections = Repo.all(from c in Collection, order_by: [asc: fragment("lower(?)", c.name)])
     hydrate_collection_summaries(collections, user_id)
+  end
+
+  def collection_exists?(id) do
+    Repo.exists?(from c in Collection, where: c.id == ^id)
   end
 
   def get_collection(id, user_id \\ nil) do
@@ -531,6 +536,14 @@ defmodule Sonnet.Library.Collections do
     all_items = all_collection_items_light()
     items_by_parent = Enum.group_by(all_items, & &1.collection_id)
 
+    parents_by_child =
+      all_items
+      |> Enum.reject(&is_nil(&1.child_collection_id))
+      |> Enum.group_by(& &1.child_collection_id, & &1.collection_id)
+      |> Map.new(fn {child_id, parent_ids} ->
+        {child_id, parent_ids |> Enum.uniq() |> Enum.sort()}
+      end)
+
     all_col_covers =
       from(c in Collection, where: not is_nil(c.cover_s3_key), select: {c.id, c.cover_s3_key})
       |> Repo.all()
@@ -551,10 +564,16 @@ defmodule Sonnet.Library.Collections do
         |> Map.new()
       end
 
-    completed_book_ids = Progress.completed_book_id_set(user_id, all_book_ids)
+    activity_by_book = Progress.user_book_activity_map(user_id, all_book_ids)
+
+    completed_book_ids =
+      activity_by_book
+      |> Enum.filter(fn {_bid, %{is_completed: completed?}} -> completed? end)
+      |> MapSet.new(fn {bid, _} -> bid end)
 
     Enum.map(collections, fn collection ->
       direct_items = Map.get(items_by_parent, collection.id, [])
+      parent_ids = Map.get(parents_by_child, collection.id, [])
 
       descendant_ids =
         collection.id
@@ -564,6 +583,21 @@ defmodule Sonnet.Library.Collections do
 
       completed_count = Enum.count(descendant_ids, &MapSet.member?(completed_book_ids, &1))
       total_count = length(descendant_ids)
+
+      last_played_at =
+        descendant_ids
+        |> Enum.map(fn bid ->
+          case Map.get(activity_by_book, bid) do
+            %{updated_at: %DateTime{} = dt} -> dt
+            _ -> nil
+          end
+        end)
+        |> Enum.reject(&is_nil/1)
+        |> Enum.max(DateTime, fn -> nil end)
+
+      next_book_id =
+        Enum.find(descendant_ids, &(not MapSet.member?(completed_book_ids, &1))) ||
+          List.first(descendant_ids)
 
       direct_covers =
         direct_items
@@ -609,16 +643,18 @@ defmodule Sonnet.Library.Collections do
           _ -> nil
         end
 
-      %{
-        collection
-        | item_count: length(direct_items),
-          book_count: total_count,
-          completed_count: completed_count,
-          is_completed: total_count > 0 and completed_count == total_count,
-          fallback_cover_s3_key: List.first(preview_covers),
-          preview_cover_s3_keys: preview_covers,
-          author: author
-      }
+      CollectionSummary.from_collection(collection, %{
+        item_count: length(direct_items),
+        book_count: total_count,
+        completed_count: completed_count,
+        is_completed: total_count > 0 and completed_count == total_count,
+        fallback_cover_s3_key: List.first(preview_covers),
+        preview_cover_s3_keys: preview_covers,
+        author: author,
+        parent_collection_ids: parent_ids,
+        last_played_at: last_played_at,
+        next_book_id: next_book_id
+      })
     end)
   end
 
@@ -640,28 +676,32 @@ defmodule Sonnet.Library.Collections do
       |> hydrate_collection_summaries(user_id)
       |> Map.new(&{&1.id, &1})
 
-    book_ids = items |> Enum.map(& &1.book_id) |> Enum.reject(&is_nil/1)
-    completed_ids = Progress.completed_book_id_set(user_id, book_ids)
-    progress_map = Progress.book_progress_percents_map(user_id, book_ids)
+    hydrated_books =
+      items
+      |> Enum.map(& &1.book)
+      |> Enum.reject(&is_nil/1)
+      |> Repo.preload(collection_items: Books.book_collections_preload_query())
+      |> Progress.attach_book_listen_state(user_id)
+      |> Map.new(&{&1.id, &1})
 
     hydrated_items =
       Enum.map(items, fn
         %CollectionItem{child_collection_id: cid} = item when not is_nil(cid) ->
           %{item | child_collection: Map.get(child_collections, cid)}
 
-        %CollectionItem{book: %Book{} = book} = item ->
-          book =
-            book
-            |> Repo.preload(collection_items: Books.book_collections_preload_query())
-            |> Map.put(:is_completed, MapSet.member?(completed_ids, book.id))
-            |> Map.put(:progress_percent, Map.get(progress_map, book.id, 0))
-
-          %{item | book: book}
+        %CollectionItem{book_id: bid} = item when not is_nil(bid) ->
+          %{item | book: Map.get(hydrated_books, bid)}
 
         item ->
           item
       end)
 
-    %{summary | collection_items: hydrated_items}
+    next_book =
+      case summary.next_book_id do
+        nil -> nil
+        bid -> Map.get(hydrated_books, bid) || Repo.get(Book, bid)
+      end
+
+    %{summary | collection_items: hydrated_items, next_book: next_book}
   end
 end

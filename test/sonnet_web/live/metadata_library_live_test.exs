@@ -228,6 +228,24 @@ defmodule SonnetWeb.MetadataLibraryLiveTest do
       refute has_element?(cover_edit_view, "#remove-collection-cover-btn")
       assert Library.get_collection!(era1.id).cover_s3_key == nil
     end
+
+    test "shows Play Next CTA for a collection that only contains sub-collections", %{conn: conn} do
+      {conn, user} = log_in_new_user(conn)
+
+      {:ok, parent} = Library.create_collection(%{name: "Nested Only Parent"})
+      {:ok, child} = Library.create_collection(%{name: "Nested Only Child"})
+      {book1, ch1} = book_with_chapter_fixture("Nested Book One", [])
+      {book2, _ch2} = book_with_chapter_fixture("Nested Book Two", [])
+
+      {:ok, _} = Library.add_book_to_collection(child.id, book1.id, sequence: "1")
+      {:ok, _} = Library.add_book_to_collection(child.id, book2.id, sequence: "2")
+      {:ok, _} = Library.add_collection_to_collection(parent.id, child.id, sequence: "1")
+      {:ok, _} = Library.mark_book_complete(user.id, book1.id, ch1.id)
+
+      {:ok, view, _html} = live(conn, ~p"/library/collections/#{parent.id}")
+
+      assert has_element?(view, "#play-next-btn[href='/player/#{book2.id}']", "Nested Book Two")
+    end
   end
 
   defp log_in_new_user(conn) do

@@ -60,6 +60,7 @@ defmodule Sonnet.Library do
   # Collections
   defdelegate list_all_collections_options(), to: Collections
   defdelegate list_collections(user_id \\ nil), to: Collections
+  defdelegate collection_exists?(id), to: Collections
   defdelegate get_collection(id, user_id \\ nil), to: Collections
   defdelegate get_collection!(id, user_id \\ nil), to: Collections
   defdelegate find_or_create_collection(name), to: Collections

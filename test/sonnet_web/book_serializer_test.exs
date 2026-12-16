@@ -5,10 +5,12 @@ defmodule SonnetWeb.BookSerializerTest do
   alias Sonnet.Library.Chapter
   alias Sonnet.Library.Collection
   alias Sonnet.Library.CollectionItem
+  alias Sonnet.Library.CollectionSummary
   alias Sonnet.Library.ListenProgress
   alias Sonnet.Library.MediaAsset
   alias SonnetWeb.BookSerializer
 
+  @inserted_at ~U[2026-01-01 00:00:00Z]
   @updated_at ~U[2026-01-02 03:04:05Z]
 
   test "api_summary/2 returns the list payload without chapters" do
@@ -27,6 +29,9 @@ defmodule SonnetWeb.BookSerializerTest do
              genres: ["Fantasy"],
              cover_url: "/media/covers/book.jpg",
              is_completed: true,
+             progress_percent: 100,
+             last_played_at: @updated_at,
+             inserted_at: @inserted_at,
              collections: [
                %{
                  id: 10,
@@ -36,6 +41,14 @@ defmodule SonnetWeb.BookSerializerTest do
                }
              ]
            }
+  end
+
+  test "api_summary/2 returns progress_percent for in-progress books" do
+    in_progress = %{book() | is_completed: false, progress_percent: 42}
+    summary = BookSerializer.api_summary(in_progress, url_fun: &test_url/1)
+
+    assert summary.is_completed == false
+    assert summary.progress_percent == 42
   end
 
   test "api_detail/3 returns playback chapter data and API progress" do
@@ -86,29 +99,38 @@ defmodule SonnetWeb.BookSerializerTest do
   end
 
   test "collection_summary/2 and collection_detail/2 serialize nested collections and books" do
-    child_collection = %Collection{
+    child_collection = %CollectionSummary{
       id: 10,
       name: "Epic Series",
+      author: "Author Name",
       description: nil,
       cover_s3_key: nil,
       fallback_cover_s3_key: "covers/book.jpg",
       preview_cover_s3_keys: ["covers/book.jpg"],
+      parent_collection_ids: [5],
       item_count: 1,
       book_count: 1,
       completed_count: 1,
-      is_completed: true
+      is_completed: true,
+      inserted_at: @inserted_at,
+      last_played_at: @updated_at
     }
 
-    collection = %Collection{
+    collection = %CollectionSummary{
       id: 5,
       name: "The Cosmere",
+      author: "Author Name",
       description: "Shared universe",
       cover_s3_key: "covers/cosmere.jpg",
       preview_cover_s3_keys: ["covers/book.jpg"],
+      parent_collection_ids: [],
       item_count: 2,
       book_count: 2,
       completed_count: 1,
       is_completed: false,
+      inserted_at: @inserted_at,
+      last_played_at: @updated_at,
+      next_book_id: 1,
       collection_items: [
         %CollectionItem{
           id: 100,
@@ -132,24 +154,44 @@ defmodule SonnetWeb.BookSerializerTest do
     assert BookSerializer.collection_summary(collection, url_fun: &test_url/1) == %{
              id: 5,
              name: "The Cosmere",
+             author: "Author Name",
              description: "Shared universe",
              cover_url: "/media/covers/cosmere.jpg",
              preview_cover_urls: ["/media/covers/book.jpg"],
+             parent_collection_ids: [],
+             is_top_level: true,
              item_count: 2,
              book_count: 2,
              completed_count: 1,
-             is_completed: false
+             is_completed: false,
+             inserted_at: @inserted_at,
+             last_played_at: @updated_at
            }
 
     detail = BookSerializer.collection_detail(collection, url_fun: &test_url/1)
+    assert detail.next_book_id == 1
     assert [first, second] = detail.items
     assert first.type == "collection"
     assert first.sequence == "1"
     assert first.collection.id == 10
+    assert first.collection.cover_url == nil
+    assert first.collection.preview_cover_urls == ["/media/covers/book.jpg"]
+    assert first.collection.parent_collection_ids == [5]
+    assert first.collection.is_top_level == false
+    assert first.collection.author == "Author Name"
     assert first.collection.is_completed == true
     assert second.type == "book"
     assert second.sequence == "2"
     assert second.book.id == 1
+    assert second.book.progress_percent == 100
+    assert second.book.last_played_at == @updated_at
+    assert second.book.inserted_at == @inserted_at
+  end
+
+  test "collection_summary/2 rejects unhydrated Collection schema structs" do
+    assert_raise FunctionClauseError, fn ->
+      BookSerializer.collection_summary(%Collection{id: 1, name: "Unhydrated"})
+    end
   end
 
   test "progress/1 returns the API default when progress is missing" do
@@ -186,6 +228,8 @@ defmodule SonnetWeb.BookSerializerTest do
       genres: ["Fantasy"],
       cover_s3_key: "covers/book.jpg",
       is_completed: true,
+      last_played_at: @updated_at,
+      inserted_at: @inserted_at,
       collection_items: [
         %CollectionItem{
           id: 20,

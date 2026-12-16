@@ -3,6 +3,7 @@ defmodule SonnetWeb.CollectionLive.Form do
 
   alias Sonnet.Library
   alias Sonnet.Library.Collection
+  alias Sonnet.Library.CollectionSummary
 
   @impl true
   def mount(params, _session, socket) do
@@ -41,6 +42,7 @@ defmodule SonnetWeb.CollectionLive.Form do
      socket
      |> assign(:page_title, "New Collection")
      |> assign(:collection, collection)
+     |> assign(:summary, nil)
      |> assign(:form, to_form(Collection.changeset(collection, %{})))}
   end
 
@@ -48,14 +50,15 @@ defmodule SonnetWeb.CollectionLive.Form do
     user_id = socket.assigns.current_scope.user.id
 
     with {:ok, collection_id} <- parse_id(id),
-         %Collection{} = collection <- Library.get_collection(collection_id, user_id) do
+         %CollectionSummary{} = summary <- Library.get_collection(collection_id, user_id) do
       {:ok,
        socket
-       |> assign(:page_title, "Edit #{collection.name}")
-       |> assign(:collection, collection)
-       |> assign(:form, to_form(Collection.changeset(collection, %{})))
-       |> assign(:available_collections, available_collections_for(collection, user_id))
-       |> assign(:available_books, available_books_for(collection))}
+       |> assign(:page_title, "Edit #{summary.name}")
+       |> assign(:collection, summary.record)
+       |> assign(:summary, summary)
+       |> assign(:form, to_form(Collection.changeset(summary.record, %{})))
+       |> assign(:available_collections, available_collections_for(summary, user_id))
+       |> assign(:available_books, available_books_for(summary))}
     else
       _ -> {:error, :not_found}
     end
@@ -63,12 +66,9 @@ defmodule SonnetWeb.CollectionLive.Form do
 
   @impl true
   def render(assigns) do
-    custom_cover =
-      if is_binary(assigns.collection.cover_s3_key) and assigns.collection.cover_s3_key != "" do
-        assigns.collection.cover_s3_key
-      end
-
-    preview_keys = assigns.collection.preview_cover_s3_keys || []
+    custom_cover = Collection.custom_cover_s3_key(assigns.collection)
+    preview_keys = if(assigns.summary, do: assigns.summary.preview_cover_s3_keys, else: [])
+    collection_items = if(assigns.summary, do: assigns.summary.collection_items, else: [])
     pending_cover = List.first(assigns.uploads.cover.entries)
 
     show_picker? = assigns.live_action == :edit && String.trim(assigns.add_search) != ""
@@ -88,6 +88,7 @@ defmodule SonnetWeb.CollectionLive.Form do
       assigns
       |> assign(:custom_cover, custom_cover)
       |> assign(:preview_keys, preview_keys)
+      |> assign(:collection_items, collection_items)
       |> assign(:pending_cover, pending_cover)
       |> assign(:show_picker?, show_picker?)
       |> assign(:filtered_add_collections, filtered_cols)
@@ -284,7 +285,7 @@ defmodule SonnetWeb.CollectionLive.Form do
                       class="w-full flex items-center gap-3 p-2 rounded-lg hover:bg-base-200 transition text-left"
                     >
                       <div class="w-8 h-8 rounded-md overflow-hidden bg-neutral shrink-0 flex items-center justify-center">
-                        <%= if key = Collection.effective_cover_s3_key(col) do %>
+                        <%= if key = CollectionSummary.effective_cover_s3_key(col) do %>
                           <img
                             src={Library.presigned_url(key)}
                             alt=""
@@ -351,7 +352,7 @@ defmodule SonnetWeb.CollectionLive.Form do
             </div>
 
             <p
-              :if={@collection.collection_items == []}
+              :if={@collection_items == []}
               id="collection-edit-empty"
               class="text-sm opacity-60 text-center py-4"
             >
@@ -359,13 +360,13 @@ defmodule SonnetWeb.CollectionLive.Form do
             </p>
 
             <ul
-              :if={@collection.collection_items != []}
+              :if={@collection_items != []}
               id="collection-order-list"
               phx-hook="SortableList"
               class="space-y-2"
             >
               <li
-                :for={item <- @collection.collection_items}
+                :for={item <- @collection_items}
                 id={"order-item-#{item.id}"}
                 data-sortable-id={item.id}
                 class="flex items-center gap-3 p-2.5 rounded-xl bg-base-100 border border-base-content/10 cursor-grab active:cursor-grabbing"
@@ -431,11 +432,12 @@ defmodule SonnetWeb.CollectionLive.Form do
       <%= cond do %>
         <% @item.child_collection -> %>
           <% col = @item.child_collection %>
+          <% custom_cover = CollectionSummary.custom_cover_s3_key(col) %>
           <% keys = col.preview_cover_s3_keys || [] %>
           <%= cond do %>
-            <% is_binary(col.cover_s3_key) && col.cover_s3_key != "" -> %>
+            <% custom_cover -> %>
               <img
-                src={Library.presigned_url(col.cover_s3_key)}
+                src={Library.presigned_url(custom_cover)}
                 alt=""
                 class="size-full object-cover"
                 crossorigin="anonymous"
@@ -642,11 +644,12 @@ defmodule SonnetWeb.CollectionLive.Form do
       nil ->
         push_navigate(socket, to: ~p"/library")
 
-      collection ->
+      %CollectionSummary{} = summary ->
         socket
-        |> assign(:collection, collection)
-        |> assign(:available_collections, available_collections_for(collection, user_id))
-        |> assign(:available_books, available_books_for(collection))
+        |> assign(:collection, summary.record)
+        |> assign(:summary, summary)
+        |> assign(:available_collections, available_collections_for(summary, user_id))
+        |> assign(:available_books, available_books_for(summary))
     end
   end
 

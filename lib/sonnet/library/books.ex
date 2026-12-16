@@ -12,6 +12,7 @@ defmodule Sonnet.Library.Books do
   alias Sonnet.Library.Collections
   alias Sonnet.Library.ListenProgress
   alias Sonnet.Library.MediaAsset
+  alias Sonnet.Library.Progress
   alias Sonnet.Repo
 
   def create_media_asset!(s3_key) do
@@ -91,15 +92,25 @@ defmodule Sonnet.Library.Books do
         from b in Book,
           left_join: lp in ListenProgress,
           on: lp.book_id == b.id and lp.user_id == ^user_id,
-          select_merge: %{is_completed: fragment("coalesce(?, false)", lp.is_completed)},
+          select_merge: %{
+            is_completed: fragment("coalesce(?, false)", lp.is_completed),
+            last_played_at: lp.updated_at
+          },
           order_by: [desc_nulls_last: lp.updated_at, asc: b.title]
       else
         from b in Book, order_by: [asc: b.title]
       end
 
-    query
-    |> Repo.all()
-    |> Repo.preload(collection_items: book_collections_preload_query())
+    books =
+      query
+      |> Repo.all()
+      |> Repo.preload(collection_items: book_collections_preload_query())
+
+    if user_id do
+      Progress.attach_book_progress_percents(books, user_id)
+    else
+      books
+    end
   end
 
   def search_books(user_id, term) do
@@ -123,7 +134,10 @@ defmodule Sonnet.Library.Books do
           fragment("lower(coalesce(?, '')) like ?", b.asin, ^pattern) or
           fragment("lower(coalesce(?, '')) like ?", b.isbn, ^pattern) or
           b.id in subquery(matching_collection_book_ids),
-      select_merge: %{is_completed: fragment("coalesce(?, false)", lp.is_completed)},
+      select_merge: %{
+        is_completed: fragment("coalesce(?, false)", lp.is_completed),
+        last_played_at: lp.updated_at
+      },
       order_by: [desc_nulls_last: lp.updated_at, asc: b.title]
     )
     |> Repo.all()
@@ -137,7 +151,10 @@ defmodule Sonnet.Library.Books do
       where: b.id == ^id,
       left_join: lp in ListenProgress,
       on: lp.book_id == b.id and lp.user_id == ^user_id,
-      select_merge: %{is_completed: fragment("coalesce(?, false)", lp.is_completed)}
+      select_merge: %{
+        is_completed: fragment("coalesce(?, false)", lp.is_completed),
+        last_played_at: lp.updated_at
+      }
     )
     |> Repo.one()
     |> case do
@@ -145,10 +162,14 @@ defmodule Sonnet.Library.Books do
         nil
 
       book ->
-        Repo.preload(book,
-          chapters: chapters_query,
-          collection_items: book_collections_preload_query()
-        )
+        book =
+          Repo.preload(book,
+            chapters: chapters_query,
+            collection_items: book_collections_preload_query()
+          )
+
+        [hydrated] = Progress.attach_book_progress_percents([book], user_id)
+        hydrated
     end
   end
 

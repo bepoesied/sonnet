@@ -5,21 +5,13 @@ defmodule Sonnet.Library.Shelf do
 
   alias Sonnet.Library.Book
   alias Sonnet.Library.Books
-  alias Sonnet.Library.Collection
   alias Sonnet.Library.CollectionItem
   alias Sonnet.Library.Collections
+  alias Sonnet.Library.CollectionSummary
   alias Sonnet.Library.Progress
   alias Sonnet.Repo
 
   def list_shelf_items(user_id, sort \\ :alpha_asc) do
-    nested_collection_ids =
-      from(ci in CollectionItem,
-        where: not is_nil(ci.child_collection_id),
-        select: ci.child_collection_id
-      )
-      |> Repo.all()
-      |> MapSet.new()
-
     grouped_book_ids =
       from(ci in CollectionItem, where: not is_nil(ci.book_id), select: ci.book_id)
       |> Repo.all()
@@ -28,24 +20,18 @@ defmodule Sonnet.Library.Shelf do
     top_collections =
       user_id
       |> Collections.list_collections()
-      |> Enum.reject(&MapSet.member?(nested_collection_ids, &1.id))
+      |> Enum.filter(&CollectionSummary.top_level?/1)
 
     standalone_books =
       user_id
       |> Books.list_books()
       |> Enum.reject(&MapSet.member?(grouped_book_ids, &1.id))
-      |> Progress.attach_book_progress_percents(user_id)
-
-    activity =
-      if sort == :recent_played,
-        do: Progress.latest_activity_maps(user_id),
-        else: %{books: %{}, collections: %{}}
 
     items =
       Enum.map(top_collections, &{:collection, &1}) ++
         Enum.map(standalone_books, &{:book, &1})
 
-    sort_shelf_items(items, sort, activity)
+    sort_shelf_items(items, sort)
   end
 
   def search_shelf_items(user_id, term) do
@@ -73,7 +59,7 @@ defmodule Sonnet.Library.Shelf do
     end
   end
 
-  defp sort_shelf_items(items, sort, activity) do
+  defp sort_shelf_items(items, sort) do
     case sort do
       :alpha_asc ->
         Enum.sort_by(items, &alpha_sort_key(item_name(&1)))
@@ -102,14 +88,8 @@ defmodule Sonnet.Library.Shelf do
 
       :recent_played ->
         Enum.sort_by(items, fn {type, struct} ->
-          last_at =
-            case type do
-              :collection -> Map.get(activity.collections, struct.id)
-              :book -> Map.get(activity.books, struct.id)
-            end
-
           rank =
-            case last_at do
+            case struct.last_played_at do
               %DateTime{} = dt -> {0, -DateTime.to_unix(dt)}
               _ -> {1, 0}
             end
@@ -122,10 +102,10 @@ defmodule Sonnet.Library.Shelf do
     end
   end
 
-  defp item_name({:collection, %Collection{name: name}}), do: name || ""
+  defp item_name({:collection, %CollectionSummary{name: name}}), do: name || ""
   defp item_name({:book, %Book{title: title}}), do: title || ""
 
-  defp item_author({:collection, %Collection{author: author}}), do: author
+  defp item_author({:collection, %CollectionSummary{author: author}}), do: author
   defp item_author({:book, %Book{author: author}}), do: author
 
   defp alpha_sort_key(name) when is_binary(name) do

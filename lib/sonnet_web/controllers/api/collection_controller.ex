@@ -1,6 +1,8 @@
 defmodule SonnetWeb.API.CollectionController do
   use SonnetWeb, :controller
 
+  import SonnetWeb.Params, only: [parse_id: 1]
+
   alias Sonnet.Library
   alias SonnetWeb.BookSerializer
 
@@ -23,14 +25,31 @@ defmodule SonnetWeb.API.CollectionController do
     end
   end
 
-  defp parse_id(value) when is_binary(value) do
-    case Integer.parse(value) do
-      {int, ""} when int > 0 -> {:ok, int}
-      _ -> :error
+  def complete(conn, %{"id" => id}) do
+    user = conn.assigns.current_scope.user
+
+    with {:ok, collection_id} <- parse_id(id),
+         true <- Library.collection_exists?(collection_id),
+         :ok <- Library.mark_collection_complete(user.id, collection_id) do
+      send_resp(conn, :no_content, "")
+    else
+      :error -> error(conn, :bad_request, "Invalid collection ID")
+      false -> error(conn, :not_found, "Collection not found")
     end
   end
 
-  defp parse_id(_), do: :error
+  def incomplete(conn, %{"id" => id}) do
+    user = conn.assigns.current_scope.user
+
+    with {:ok, collection_id} <- parse_id(id),
+         true <- Library.collection_exists?(collection_id),
+         :ok <- Library.mark_collection_incomplete(user.id, collection_id) do
+      send_resp(conn, :no_content, "")
+    else
+      :error -> error(conn, :bad_request, "Invalid collection ID")
+      false -> error(conn, :not_found, "Collection not found")
+    end
+  end
 
   defp error(conn, status, message) do
     conn

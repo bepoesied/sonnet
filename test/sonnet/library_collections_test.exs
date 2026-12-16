@@ -121,6 +121,9 @@ defmodule Sonnet.LibraryCollectionsTest do
       assert detail.completed_count == 0
       assert detail.is_completed == false
       assert detail.author == "Brandon Sanderson"
+      assert detail.next_book_id == fe.id
+      assert detail.next_book.id == fe.id
+      assert detail.next_book.title == "The Final Empire"
       assert "covers/fe.jpg" in detail.preview_cover_s3_keys
       assert "covers/warb.jpg" in detail.preview_cover_s3_keys
 
