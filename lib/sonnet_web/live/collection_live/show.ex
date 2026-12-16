@@ -3,7 +3,7 @@ defmodule SonnetWeb.CollectionLive.Show do
 
   alias Sonnet.Accounts.Scope
   alias Sonnet.Library
-  alias Sonnet.Library.Collection
+  alias Sonnet.Library.CollectionSummary
 
   @management_events ~w(delete_collection delete_book)
 
@@ -14,7 +14,7 @@ defmodule SonnetWeb.CollectionLive.Show do
     trail_ids = parse_trail(params["path"])
 
     with {:ok, collection_id} <- parse_id(id),
-         %Collection{} = collection <- Library.get_collection(collection_id, user_id) do
+         %CollectionSummary{} = collection <- Library.get_collection(collection_id, user_id) do
       breadcrumbs = Library.collection_breadcrumbs(collection.id, trail_ids)
 
       socket =
@@ -56,16 +56,11 @@ defmodule SonnetWeb.CollectionLive.Show do
 
   @impl true
   def render(assigns) do
-    custom_cover =
-      if is_binary(assigns.collection.cover_s3_key) and assigns.collection.cover_s3_key != "" do
-        assigns.collection.cover_s3_key
-      end
-
+    custom_cover = CollectionSummary.custom_cover_s3_key(assigns.collection)
     preview_keys = assigns.collection.preview_cover_s3_keys || []
     pct = completion_percent(assigns.collection)
     child_path_param = Enum.join(assigns.trail_ids ++ [assigns.collection.id], ",")
     self_path = collection_path(assigns.collection.id, assigns.trail_ids)
-    next_book = find_next_book(assigns.collection)
 
     assigns =
       assigns
@@ -74,7 +69,7 @@ defmodule SonnetWeb.CollectionLive.Show do
       |> assign(:completion_percent, pct)
       |> assign(:child_path_param, child_path_param)
       |> assign(:self_path, self_path)
-      |> assign(:next_book, next_book)
+      |> assign(:next_book, assigns.collection.next_book)
 
     ~H"""
     <Layouts.app flash={@flash} current_scope={@current_scope}>
@@ -395,17 +390,6 @@ defmodule SonnetWeb.CollectionLive.Show do
         |> assign(:page_title, collection.name)
     end
   end
-
-  defp find_next_book(%Collection{collection_items: items}) when is_list(items) do
-    direct_books =
-      items
-      |> Enum.map(& &1.book)
-      |> Enum.reject(&is_nil/1)
-
-    Enum.find(direct_books, &(not &1.is_completed)) || List.first(direct_books)
-  end
-
-  defp find_next_book(_), do: nil
 
   defp breadcrumb_path(crumb_id, breadcrumbs, idx) do
     prefix = breadcrumbs |> Enum.take(idx) |> Enum.map(& &1.id)

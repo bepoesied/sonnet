@@ -1,6 +1,6 @@
 defmodule SonnetWeb.Params do
   @moduledoc """
-  Shared URL parameter parsing and redirect sanitization helpers for LiveViews.
+  Shared URL parameter parsing and redirect sanitization helpers for controllers and LiveViews.
   """
 
   @doc """

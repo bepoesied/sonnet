@@ -1,6 +1,8 @@
 defmodule SonnetWeb.API.BookController do
   use SonnetWeb, :controller
 
+  import SonnetWeb.Params, only: [parse_id: 1]
+
   alias Sonnet.Library
   alias SonnetWeb.BookSerializer
 
@@ -138,14 +140,6 @@ defmodule SonnetWeb.API.BookController do
     case List.first(book.chapters) do
       nil -> {:error, :no_chapters}
       chapter -> {:ok, chapter.id}
-    end
-  end
-
-  defp parse_id(value) do
-    with {:ok, integer} <- parse_required_int(value), true <- integer > 0 do
-      {:ok, integer}
-    else
-      _ -> :error
     end
   end
 

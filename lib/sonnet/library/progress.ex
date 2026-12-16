@@ -6,7 +6,6 @@ defmodule Sonnet.Library.Progress do
   alias Sonnet.Library.Book
   alias Sonnet.Library.Books
   alias Sonnet.Library.Chapter
-  alias Sonnet.Library.Collection
   alias Sonnet.Library.Collections
   alias Sonnet.Library.ListenProgress
   alias Sonnet.Repo
@@ -149,14 +148,7 @@ defmodule Sonnet.Library.Progress do
     Enum.map(progress_rows, fn {raw_book, start_ms, offset_ms} ->
       book = Map.fetch!(books, raw_book.id)
       total_ms = Map.get(durations_by_book, book.id, 0)
-      listened_ms = max(start_ms + offset_ms, 0)
-
-      pct =
-        if total_ms > 0 do
-          min(99, max(1, round(listened_ms / total_ms * 100)))
-        else
-          0
-        end
+      pct = compute_progress_percent(start_ms + offset_ms, total_ms)
 
       %{
         book
@@ -167,18 +159,29 @@ defmodule Sonnet.Library.Progress do
     end)
   end
 
-  def completed_book_id_set(nil, _book_ids), do: MapSet.new()
-  def completed_book_id_set(_user_id, []), do: MapSet.new()
+  def compute_progress_percent(listened_ms, total_ms)
+      when is_integer(listened_ms) and is_integer(total_ms) and listened_ms > 0 and total_ms > 0 do
+    min(99, max(1, round(listened_ms / total_ms * 100)))
+  end
 
-  def completed_book_id_set(user_id, book_ids) do
+  def compute_progress_percent(_listened_ms, _total_ms), do: 0
+
+  def book_progress_percent(true, _percent), do: 100
+  def book_progress_percent(_is_completed, percent) when is_integer(percent), do: percent
+  def book_progress_percent(_is_completed, _percent), do: 0
+
+  def user_book_activity_map(nil, _book_ids), do: %{}
+  def user_book_activity_map(_user_id, []), do: %{}
+
+  def user_book_activity_map(user_id, book_ids) do
     ids = Enum.uniq(book_ids)
 
     from(lp in ListenProgress,
-      where: lp.user_id == ^user_id and lp.book_id in ^ids and lp.is_completed == true,
-      select: lp.book_id
+      where: lp.user_id == ^user_id and lp.book_id in ^ids,
+      select: {lp.book_id, %{is_completed: lp.is_completed, updated_at: lp.updated_at}}
     )
     |> Repo.all()
-    |> MapSet.new()
+    |> Map.new()
   end
 
   def book_progress_percents_map(nil, _book_ids), do: %{}
@@ -191,7 +194,9 @@ defmodule Sonnet.Library.Progress do
       from(lp in ListenProgress,
         join: ch in Chapter,
         on: ch.id == lp.chapter_id,
-        where: lp.user_id == ^user_id and lp.book_id in ^ids and lp.is_completed == false,
+        where:
+          lp.user_id == ^user_id and lp.book_id in ^ids and lp.is_completed == false and
+            ch.start_ms + lp.offset_ms > 0,
         select: {lp.book_id, ch.start_ms, lp.offset_ms}
       )
       |> Repo.all()
@@ -200,48 +205,33 @@ defmodule Sonnet.Library.Progress do
 
     Map.new(rows, fn {bid, start_ms, offset_ms} ->
       total = Map.get(durations, bid, 0)
-
-      pct =
-        if total > 0, do: min(99, max(1, round((start_ms + offset_ms) / total * 100))), else: 0
-
-      {bid, pct}
+      {bid, compute_progress_percent(start_ms + offset_ms, total)}
     end)
   end
 
   def attach_book_progress_percents(books, user_id) do
     pcts = book_progress_percents_map(user_id, Enum.map(books, & &1.id))
-    Enum.map(books, &%{&1 | progress_percent: Map.get(pcts, &1.id, 0)})
+
+    Enum.map(books, fn book ->
+      %{
+        book
+        | progress_percent: book_progress_percent(book.is_completed, Map.get(pcts, book.id, 0))
+      }
+    end)
   end
 
-  def latest_activity_maps(nil), do: %{books: %{}, collections: %{}}
+  def attach_book_listen_state(books, user_id) do
+    activity_by_book = user_book_activity_map(user_id, Enum.map(books, & &1.id))
 
-  def latest_activity_maps(user_id) do
-    book_times =
-      from(lp in ListenProgress,
-        where: lp.user_id == ^user_id,
-        select: {lp.book_id, lp.updated_at}
-      )
-      |> Repo.all()
-      |> Map.new()
+    books
+    |> Enum.map(fn book ->
+      activity = Map.get(activity_by_book, book.id)
+      is_completed = match?(%{is_completed: true}, activity)
+      last_played_at = if activity, do: activity.updated_at, else: nil
 
-    all_items = Collections.all_collection_items_light()
-    items_by_parent = Enum.group_by(all_items, & &1.collection_id)
-    col_ids = Repo.all(from c in Collection, select: c.id)
-
-    collection_times =
-      Enum.reduce(col_ids, %{}, fn cid, acc ->
-        latest =
-          cid
-          |> Collections.collect_descendant_books(items_by_parent, MapSet.new())
-          |> elem(0)
-          |> Enum.map(&Map.get(book_times, &1))
-          |> Enum.reject(&is_nil/1)
-          |> Enum.max(DateTime, fn -> nil end)
-
-        if latest, do: Map.put(acc, cid, latest), else: acc
-      end)
-
-    %{books: book_times, collections: collection_times}
+      %{book | is_completed: is_completed, last_played_at: last_played_at}
+    end)
+    |> attach_book_progress_percents(user_id)
   end
 
   defp chapter_belongs_to_book?(chapter_id, book_id)

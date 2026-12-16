@@ -3,7 +3,7 @@ defmodule SonnetWeb.BookComponents do
   use SonnetWeb, :verified_routes
   import SonnetWeb.CoreComponents
   alias Sonnet.Library
-  alias Sonnet.Library.Collection
+  alias Sonnet.Library.CollectionSummary
 
   @doc """
   Renders a square cover thumbnail with an icon fallback when no cover is present.
@@ -263,17 +263,14 @@ defmodule SonnetWeb.BookComponents do
   Renders a uniform 2×2 mosaic (or custom cover) card for any Collection.
   """
   attr :id, :string, required: true
-  attr :collection, Collection, required: true
+  attr :collection, CollectionSummary, required: true
   attr :can_manage, :boolean, default: false
   attr :navigate_to, :string, default: nil
   attr :edit_path, :string, default: nil
   attr :sequence, :string, default: nil
 
   def collection_card(assigns) do
-    custom_cover =
-      if is_binary(assigns.collection.cover_s3_key) and assigns.collection.cover_s3_key != "" do
-        assigns.collection.cover_s3_key
-      end
+    custom_cover = CollectionSummary.custom_cover_s3_key(assigns.collection)
 
     preview_keys = assigns.collection.preview_cover_s3_keys || []
 
@@ -423,10 +420,11 @@ defmodule SonnetWeb.BookComponents do
   defp book_count_label(1), do: "1 book"
   defp book_count_label(n), do: "#{n} books"
 
-  defp collection_subtitle(%Collection{author: author}) when is_binary(author) and author != "",
-    do: author
+  defp collection_subtitle(%CollectionSummary{author: author})
+       when is_binary(author) and author != "",
+       do: author
 
-  defp collection_subtitle(%Collection{item_count: 0}), do: nil
-  defp collection_subtitle(%Collection{item_count: 1}), do: "1 item"
-  defp collection_subtitle(%Collection{item_count: n}), do: "#{n} items"
+  defp collection_subtitle(%CollectionSummary{item_count: 0}), do: nil
+  defp collection_subtitle(%CollectionSummary{item_count: 1}), do: "1 item"
+  defp collection_subtitle(%CollectionSummary{item_count: n}), do: "#{n} items"
 end

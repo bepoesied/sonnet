@@ -65,7 +65,53 @@ defmodule SonnetWeb.API.BookControllerTest do
       assert payload["id"] == book.id
       assert payload["title"] == "API List Book"
       assert payload["is_completed"] == true
+      assert payload["progress_percent"] == 100
+      assert is_binary(payload["last_played_at"])
+      assert is_binary(payload["inserted_at"])
       refute Map.has_key?(payload, "chapters")
+    end
+
+    test "returns progress_percent, last_played_at, and inserted_at across unstarted, in-progress, and reset books",
+         %{conn: conn} do
+      user = user_fixture()
+      token = Accounts.generate_user_session_token(user)
+      {unstarted, _} = book_with_chapter_fixture("Unstarted Book")
+      {in_progress, ch_p} = book_with_chapter_fixture("In Progress Book")
+      {reset_book, ch_r} = book_with_chapter_fixture("Reset Book")
+
+      played_at = ~U[2026-02-01 12:00:00Z]
+
+      assert {:ok, _} =
+               Library.save_listen_progress(
+                 user.id,
+                 in_progress.id,
+                 ch_p.id,
+                 500,
+                 false,
+                 played_at
+               )
+
+      assert {:ok, _} = Library.mark_book_complete(user.id, reset_book.id, ch_r.id)
+      assert {:ok, _} = Library.mark_book_incomplete(user.id, reset_book.id)
+
+      conn =
+        conn
+        |> authenticated_conn(token)
+        |> get(~p"/api/books")
+
+      by_id = json_response(conn, 200) |> Map.new(&{&1["id"], &1})
+
+      assert by_id[unstarted.id]["progress_percent"] == 0
+      assert by_id[unstarted.id]["last_played_at"] == nil
+      assert is_binary(by_id[unstarted.id]["inserted_at"])
+
+      assert by_id[in_progress.id]["is_completed"] == false
+      assert by_id[in_progress.id]["progress_percent"] == 50
+      assert by_id[in_progress.id]["last_played_at"] == DateTime.to_iso8601(played_at)
+
+      assert by_id[reset_book.id]["is_completed"] == false
+      assert by_id[reset_book.id]["progress_percent"] == 0
+      assert is_binary(by_id[reset_book.id]["last_played_at"])
     end
   end
 
@@ -88,6 +134,9 @@ defmodule SonnetWeb.API.BookControllerTest do
       assert payload["id"] == book.id
       assert payload["title"] == "Detail Book"
       assert payload["is_completed"] == false
+      assert payload["progress_percent"] == 32
+      assert is_binary(payload["last_played_at"])
+      assert is_binary(payload["inserted_at"])
       assert payload["cover_url"] =~ "covers/detail.jpg"
       assert [chapter_payload] = payload["chapters"]
       assert chapter_payload["id"] == chapter.id

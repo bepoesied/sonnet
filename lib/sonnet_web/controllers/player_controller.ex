@@ -1,6 +1,8 @@
 defmodule SonnetWeb.PlayerController do
   use SonnetWeb, :controller
 
+  import SonnetWeb.Params, only: [parse_id: 1]
+
   alias Sonnet.Library
   alias SonnetWeb.BookSerializer
 
@@ -21,16 +23,6 @@ defmodule SonnetWeb.PlayerController do
 
     render(conn, :show, book_data: book_data, page_title: "#{book.title} - Player")
   end
-
-  defp parse_id(value) when is_binary(value) do
-    case Integer.parse(value) do
-      {integer, ""} when integer > 0 -> {:ok, integer}
-      _ -> :error
-    end
-  end
-
-  defp parse_id(value) when is_integer(value) and value > 0, do: {:ok, value}
-  defp parse_id(_value), do: :error
 
   defp not_found(conn) do
     conn

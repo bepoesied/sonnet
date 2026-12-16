@@ -17,6 +17,7 @@ defmodule Sonnet.Library.Book do
     field :cover_s3_key, :string
     field :is_completed, :boolean, virtual: true, default: false
     field :progress_percent, :integer, virtual: true, default: 0
+    field :last_played_at, :utc_datetime, virtual: true
     field :location_label, :string, virtual: true
 
     has_many :chapters, Sonnet.Library.Chapter
