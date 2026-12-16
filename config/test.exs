@@ -13,6 +13,8 @@ config :sonnet, Sonnet.OIDC,
 
 config :sonnet, :ingest_bucket, "sonnet-test"
 
+config :sonnet, Sonnet.Metadata, req_opts: [plug: {Req.Test, Sonnet.Metadata}]
+
 config :ex_aws,
   access_key_id: "test-access-key",
   secret_access_key: "test-secret-key",

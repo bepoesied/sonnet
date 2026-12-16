@@ -57,6 +57,15 @@ defmodule SonnetWeb.BookLive.Edit do
             <h1 class="text-2xl sm:text-3xl font-bold tracking-tight truncate">Edit Book</h1>
             <p class="text-sm opacity-65 truncate">{@book.title}</p>
           </div>
+
+          <.link
+            id="match-metadata-link"
+            navigate={match_book_path(@book.id, @return_to)}
+            class="btn btn-outline btn-sm gap-1.5 shrink-0"
+          >
+            <.icon name="hero-magnifying-glass" class="size-4" />
+            <span>Match Metadata</span>
+          </.link>
         </div>
 
         <div class="card bg-base-200/60 border border-base-content/10">
@@ -210,6 +219,17 @@ defmodule SonnetWeb.BookLive.Edit do
       {:error, _reason} ->
         {:noreply, put_flash(socket, :error, "Could not update book")}
     end
+  end
+
+  defp match_book_path(book_id, return_to) do
+    edit_return =
+      if return_to == ~p"/library" do
+        ~p"/library/books/#{book_id}/edit"
+      else
+        ~p"/library/books/#{book_id}/edit?#{%{return_to: return_to}}"
+      end
+
+    ~p"/library/books/#{book_id}/match?#{%{return_to: edit_return}}"
   end
 
   defp safe_return_to(path) when is_binary(path) do

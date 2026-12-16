@@ -70,6 +70,11 @@ defmodule SonnetWeb.LibraryLive do
                     <.icon name="hero-squares-2x2" class="size-4" /> New Collection
                   </.link>
                 </li>
+                <li>
+                  <.link id="metadata-backfill-link" navigate={~p"/library/metadata"}>
+                    <.icon name="hero-magnifying-glass" class="size-4" /> Match Metadata
+                  </.link>
+                </li>
               </ul>
             </div>
           </div>

@@ -76,6 +76,7 @@ defmodule SonnetWeb.AdminPermissionsTest do
 
       assert AuthController.scopes() == ["openid", "profile"]
       assert has_element?(view, "#upload-book-link")
+      assert has_element?(view, "#metadata-backfill-link")
       assert has_element?(view, "#edit-book-#{book.id}")
       assert has_element?(view, "#delete-book-#{book.id}")
 
@@ -115,11 +116,18 @@ defmodule SonnetWeb.AdminPermissionsTest do
 
       assert AuthController.scopes() == ["openid", "profile", "groups"]
       refute has_element?(view, "#upload-book-link")
+      refute has_element?(view, "#metadata-backfill-link")
       refute has_element?(view, "#edit-book-#{book.id}")
       refute has_element?(view, "#delete-book-#{book.id}")
 
       assert {:error, {:redirect, %{to: "/library"}}} =
                live(conn, ~p"/library/books/#{book.id}/edit")
+
+      assert {:error, {:redirect, %{to: "/library"}}} =
+               live(conn, ~p"/library/books/#{book.id}/match")
+
+      assert {:error, {:redirect, %{to: "/library"}}} =
+               live(conn, ~p"/library/metadata")
 
       assert {:error, {:redirect, %{to: "/library"}}} =
                live(conn, ~p"/library/collections/new")
@@ -129,6 +137,8 @@ defmodule SonnetWeb.AdminPermissionsTest do
 
       for path <- [
             ~p"/library/books/#{book.id}/edit",
+            ~p"/library/books/#{book.id}/match",
+            ~p"/library/metadata",
             ~p"/library/collections/new",
             ~p"/upload",
             ~p"/upload/chapters",
@@ -169,11 +179,18 @@ defmodule SonnetWeb.AdminPermissionsTest do
 
       assert AuthController.scopes() == ["openid", "profile", "groups"]
       assert has_element?(view, "#upload-book-link")
+      assert has_element?(view, "#metadata-backfill-link")
       assert has_element?(view, "#edit-book-#{book.id}")
       assert has_element?(view, "#delete-book-#{book.id}")
 
       {:ok, edit_view, _html} = live(conn, ~p"/library/books/#{book.id}/edit")
       assert has_element?(edit_view, "#edit-book-form")
+
+      {:ok, match_view, _html} = live(conn, ~p"/library/books/#{book.id}/match")
+      assert has_element?(match_view, "#metadata-search-form")
+
+      {:ok, meta_view, _html} = live(conn, ~p"/library/metadata")
+      assert has_element?(meta_view, "#metadata-queue-list")
 
       edit_view
       |> form("#edit-book-form", book: %{title: "Dune Messiah"})
