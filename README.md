@@ -83,7 +83,7 @@ fallbacks.
 #### Metadata Lookup
 
 - `SONNET_AUDIOBOOKDB_API_KEY`: (Optional) API key for
-  [AudiobookDB](https://audiobookdb.org) used by the admin Match Metadata page.
+  [AudiobookDB](https://audiobookdb.org) used for automatic metadata fetching.
 
 ### Running the Application
 
